@@ -5,10 +5,11 @@ import { confirmationLink, mailIds, waitForMail } from "./mail";
 
 export async function signUp(page: Page) {
   const email = `user-${randomUUID()}@ree-board.test`;
+  const name = email.split("@")[0];
   const password = `Local-${randomUUID()}!9`;
   const before = await mailIds(email);
   await page.goto("/");
-  await page.getByLabel("Full name").fill("Local Test User");
+  await page.getByLabel("Full name").fill(name);
   await page.getByLabel("Email address", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   const submit = page.getByRole("button", {
@@ -30,7 +31,7 @@ export async function signUp(page: Page) {
   const mail = await waitForMail(email, "Ree Board: confirm email", before);
   await page.goto(confirmationLink(mail.HTML));
   await expect(page).toHaveURL(`${run.appOrigin}/board`);
-  return { email, password };
+  return { email, password, name };
 }
 
 export async function signIn(page: Page, email: string, password: string) {

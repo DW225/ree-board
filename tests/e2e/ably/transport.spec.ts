@@ -98,16 +98,16 @@ test("real Ably tokens restrict capabilities and renew membership on reconnect",
       .toBe(1);
 
     await page.getByRole("button", { name: "View board members" }).click();
-    await page.getByPlaceholder("Search Members").fill(member.email);
+    await page.getByPlaceholder("Search Members").fill(member.name);
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "Remove", exact: true })
       .click();
     await page
-      .getByRole("dialog", { name: "Remove Member", exact: true })
+      .getByRole("dialog", { name: "Remove Direct Access", exact: true })
       .getByRole("button", { name: "Remove", exact: true })
       .click();
-    await expect(page.getByText("Member removed.")).toBeVisible();
+    await expect(page.getByText("Direct board access removed.")).toBeVisible();
     expect((await memberContext.request.post("/api/ably/token")).status()).toBe(
       403
     );
