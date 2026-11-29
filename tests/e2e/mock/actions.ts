@@ -106,10 +106,11 @@ export const addMemberToBoardAction = () =>
 export const removeMemberFromBoardAction = () =>
   Promise.reject(new Error("Removal is outside this fixture"));
 
-export const getBoardAccessAction = async () => ({
-  role: Role.owner,
-  members: membersSignal.peek(),
-});
+export const getBoardAccessAction = () =>
+  Promise.resolve({
+    role: Role.owner,
+    members: membersSignal.peek(),
+  });
 
 export const getOwnedTeamsAction = async () => {
   const response = await fetch("/mock/owned-teams");

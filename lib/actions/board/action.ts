@@ -50,9 +50,7 @@ export const deleteBoardAction = async (rawBoardId: Board["id"]) => {
   const boardId = boardIdSchema.parse(rawBoardId);
   return rbacWithAuth(
     boardId,
-    async (userId, _role, session) => {
-      return deleteBoard(boardId, userId, session.isGuest);
-    },
+    (userId, _role, session) => deleteBoard(boardId, userId, session.isGuest),
     Role.owner
   );
 };
@@ -65,13 +63,12 @@ export const updateBoardAction = async (
 ) =>
   rbacWithAuth(
     boardIdSchema.parse(boardId),
-    async (userId, _role, session) => {
-      return updateBoard(
+    (userId, _role, session) =>
+      updateBoard(
         boardId,
         boardDetailsSchema.parse(details),
         userId,
         session.isGuest
-      );
-    },
+      ),
     Role.owner
   );

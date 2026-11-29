@@ -63,7 +63,7 @@ export const addMemberToBoardAction = async (newMember: NewMember) => {
   const data = newMemberSchema.parse(newMember);
   return rbacWithAuth(
     data.boardId,
-    async (userId, _role, session) => {
+    (userId, _role, session) => {
       logger.logAction("addMemberToBoardAction", {
         userId,
         boardId: data.boardId,
@@ -84,7 +84,7 @@ export const removeMemberFromBoardAction = async (
     .parse({ userId, boardId });
   return rbacWithAuth(
     data.boardId,
-    async (authenticatedUserId, _role, session) => {
+    (authenticatedUserId, _role, session) => {
       logger.logAction("removeMemberFromBoardAction", {
         userId: authenticatedUserId,
         boardId: data.boardId,
