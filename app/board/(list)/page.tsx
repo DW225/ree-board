@@ -1,3 +1,4 @@
+import RouteHeading from "@/components/common/RouteHeading";
 import BoardListSkeleton from "@/components/home/BoardListSkeleton";
 import { getCurrentUser, verifySession } from "@/lib/dal";
 import type { Metadata } from "next";
@@ -39,12 +40,12 @@ export default async function Boards() {
   return (
     <div className="min-h-screen bg-[#F8FAFC]">
       <main className="flex flex-col gap-6 px-12 py-10">
-        <h1 className="truncate text-[28px] font-bold text-[#0F172A]">
+        <RouteHeading className="truncate text-[28px] font-bold text-[#0F172A]">
           {greeting}
-        </h1>
+        </RouteHeading>
         <DashboardSearch />
         <Suspense fallback={<BoardListSkeleton />}>
-          <BoardListWrapper userId={userID} />
+          <BoardListWrapper userId={userID} sessionIsGuest={session.isGuest} />
         </Suspense>
       </main>
       <CreateBoardModal userID={userID} />

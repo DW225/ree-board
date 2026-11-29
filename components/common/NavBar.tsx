@@ -14,6 +14,7 @@ import {
   Sheet,
   SheetContent,
   SheetHeader,
+  SheetTrigger,
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
@@ -85,6 +86,7 @@ export default function Navbar() {
           {/* Desktop Navigation */}
           <div className="hidden items-center gap-1 lg:flex">
             <NavLink href="/board">Board</NavLink>
+            <NavLink href="/team">Teams</NavLink>
             <NavLink href="/profile">Profile</NavLink>
 
             {/* User Avatar Dropdown */}
@@ -137,15 +139,16 @@ export default function Navbar() {
           {/* Mobile Menu Button */}
           <div className="flex items-center lg:hidden">
             <Sheet open={isOpen} onOpenChange={setIsOpen}>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleMenu}
-                aria-label="Open menu"
-                className="h-10 w-10"
-              >
-                <Menu className="h-5 w-5" />
-              </Button>
+              <SheetTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Open menu"
+                  className="h-10 w-10"
+                >
+                  <Menu className="h-5 w-5" />
+                </Button>
+              </SheetTrigger>
 
               <SheetContent side="right" className="w-full sm:w-80">
                 <SheetHeader>
@@ -158,6 +161,9 @@ export default function Navbar() {
                   </NavLink>
                   <NavLink href="/profile" onClick={toggleMenu}>
                     Profile
+                  </NavLink>
+                  <NavLink href="/team" onClick={toggleMenu}>
+                    Teams
                   </NavLink>
 
                   <div className="border-t border-border pt-4">

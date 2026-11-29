@@ -28,3 +28,20 @@ it("renders initials from a valid name", () => {
   } as unknown as ReturnType<typeof useSupabaseSession>);
   expect(renderToStaticMarkup(<Navbar />)).toContain(">JD</span>");
 });
+
+it("offers Teams in desktop navigation", () => {
+  jest.mocked(useSupabaseSession).mockReturnValue({
+    user: { is_anonymous: false, user_metadata: {} },
+  } as unknown as ReturnType<typeof useSupabaseSession>);
+  expect(renderToStaticMarkup(<Navbar />)).toContain('href="/team"');
+});
+
+it("exposes the mobile menu state for Team navigation", () => {
+  jest.mocked(useSupabaseSession).mockReturnValue({
+    user: { is_anonymous: false, user_metadata: {} },
+  } as unknown as ReturnType<typeof useSupabaseSession>);
+  const html = renderToStaticMarkup(<Navbar />);
+  const trigger = html.match(/<button[^>]*aria-label="Open menu"[^>]*>/)?.[0];
+  expect(trigger).toContain('aria-expanded="false"');
+  expect(trigger).toContain('aria-haspopup="dialog"');
+});

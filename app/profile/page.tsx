@@ -28,7 +28,7 @@ export default async function ProfilePage() {
 
   const [internalUser, boards] = await Promise.all([
     getUserByUserID(userId),
-    fetchBoards(userId),
+    fetchBoards(userId, session.isGuest),
   ]);
 
   const rawFullName = supabaseUser.user_metadata?.full_name;
