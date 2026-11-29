@@ -1,5 +1,6 @@
-/* eslint-disable drizzle/enforce-delete-with-where */
 "use client";
+import type { Board } from "@/lib/types/board";
+/* eslint-disable drizzle/enforce-delete-with-where */
 
 import { useSetState } from "@/hooks/useSetState";
 import { UpdatePostTypeAction } from "@/lib/actions/post/action";
@@ -24,6 +25,8 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import { Role, roleDisplayName } from "@/lib/constants/role";
+import { useBoardAccess } from "./useBoardAccess";
 import { z } from "zod";
 
 const dragSourceSchema = z.object({
@@ -135,16 +138,26 @@ export const VotedPostsProvider: FC<VotedPostsProviderProps> = ({
 };
 
 export interface BoardInitialData {
+  role: Role;
   posts: Post[];
   members: MemberSignal[];
-  votedPosts: string[];
+  votedPosts: Post["id"][];
   actions: Task[];
 }
 
 interface PostProviderProps {
   children: ReactNode;
   initials: BoardInitialData;
-  boardId: string;
+  boardId: Board["id"];
+}
+
+export const BoardAccessContext = createContext<ReturnType<
+  typeof useBoardAccess
+> | null>(null);
+export function useBoardAccessContext() {
+  const access = useContext(BoardAccessContext);
+  if (!access) throw new Error("Board access requires PostProvider");
+  return access;
 }
 
 const PostProvider: FC<PostProviderProps> = ({
@@ -152,6 +165,7 @@ const PostProvider: FC<PostProviderProps> = ({
   initials,
   boardId,
 }) => {
+  const access = useBoardAccess(boardId, initials.role);
   useEffectOnce(() => {
     initializePostSignals(initials.posts, initials.actions);
     memberSignalInitial(initials.members);
@@ -192,6 +206,7 @@ const PostProvider: FC<PostProviderProps> = ({
 
         cleanup = monitorForElements({
           onDrop({ location, source }) {
+            if (access.role === Role.guest) return;
             if (location.current.dropTargets.length !== 1) return;
             const parsedSource = dragSourceSchema.safeParse(source.data);
             const destination = columnSchema.safeParse(
@@ -234,12 +249,23 @@ const PostProvider: FC<PostProviderProps> = ({
       document.removeEventListener("touchstart", handleFirstInteraction);
       cleanup?.();
     };
-  }, [boardId]);
+  }, [boardId, access.role]);
 
   return (
-    <VotedPostsProvider initial={{ votedPosts: initials.votedPosts }}>
-      <AddPostFormContextProvider>{children}</AddPostFormContextProvider>
-    </VotedPostsProvider>
+    <BoardAccessContext.Provider value={access}>
+      <output className="sr-only" aria-live="polite">
+        {access.hasAccess
+          ? `Board access: ${roleDisplayName[access.role]}`
+          : ""}
+      </output>
+      {access.hasAccess ? (
+        <VotedPostsProvider initial={{ votedPosts: initials.votedPosts }}>
+          <AddPostFormContextProvider>{children}</AddPostFormContextProvider>
+        </VotedPostsProvider>
+      ) : (
+        <p>Board access ended. Returning to your boards.</p>
+      )}
+    </BoardAccessContext.Provider>
   );
 };
 

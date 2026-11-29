@@ -1,3 +1,5 @@
+import * as schema from "@/db/schema";
+import { pushSQLiteSchema } from "drizzle-kit/api";
 /// <reference types="jest" />
 import type * as TestDatabase from "@/tests/helpers/database";
 import { Role } from "@/lib/constants/role";
@@ -53,21 +55,21 @@ const input = () => ({
   updatedAt: new Date("2099-01-01"),
 });
 beforeAll(async () => {
-  await client.executeMultiple(`
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE user (id TEXT PRIMARY KEY, name TEXT, email TEXT);
-    CREATE TABLE board (id TEXT PRIMARY KEY);
-    CREATE TABLE member (id TEXT PRIMARY KEY, user_id TEXT REFERENCES user(id),
-      board_id TEXT REFERENCES board(id), role INTEGER NOT NULL, updated_at INTEGER);
-    CREATE TABLE post (id TEXT PRIMARY KEY, board_id TEXT REFERENCES board(id), user_id TEXT REFERENCES user(id),
-      content TEXT NOT NULL, post_type INTEGER NOT NULL, vote_count INTEGER DEFAULT 0 NOT NULL,
-      created_at INTEGER DEFAULT (strftime('%s','now')) NOT NULL, updated_at INTEGER DEFAULT (strftime('%s','now')) NOT NULL);
-    CREATE TABLE vote (id TEXT PRIMARY KEY, user_id TEXT REFERENCES user(id), board_id TEXT REFERENCES board(id),
-      post_id TEXT REFERENCES post(id) ON DELETE CASCADE, UNIQUE(board_id, user_id, post_id));
-    CREATE TABLE action (id TEXT PRIMARY KEY, post_id TEXT REFERENCES post(id) ON DELETE CASCADE);
-    INSERT INTO user(id) VALUES ('actor'), ('victim');
-    INSERT INTO board(id) VALUES ('board-a'), ('board-b');
-  `);
+  const setup = await pushSQLiteSchema(schema, db);
+  await setup.apply();
+  await client.execute("PRAGMA foreign_keys = ON");
+  for (const id of ["actor", "victim"]) {
+    await db.insert(schema.userTable).values({
+      id,
+      name: id,
+      email: id + "@example.invalid",
+      supabase_id: id,
+    });
+  }
+  await db.insert(schema.boardTable).values([
+    { id: "board-a", title: "Board A", state: 0 },
+    { id: "board-b", title: "Board B", state: 0 },
+  ]);
 });
 beforeEach(async () => {
   jest.clearAllMocks();

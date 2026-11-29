@@ -1,3 +1,5 @@
+import * as schema from "@/db/schema";
+import { pushSQLiteSchema } from "drizzle-kit/api";
 /// <reference types="jest" />
 import type * as TestDatabase from "@/tests/helpers/database";
 import { Role } from "@/lib/constants/role";
@@ -38,30 +40,26 @@ const actions = [
 ];
 
 beforeAll(async () => {
-  await client.executeMultiple(`
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE user (id TEXT PRIMARY KEY, name TEXT, email TEXT);
-    CREATE TABLE board (id TEXT PRIMARY KEY);
-    CREATE TABLE member (
-      id TEXT PRIMARY KEY, user_id TEXT REFERENCES user(id),
-      board_id TEXT REFERENCES board(id), role INTEGER NOT NULL,
-      updated_at INTEGER, UNIQUE(board_id, user_id)
-    );
-    CREATE TABLE post (
-      id TEXT PRIMARY KEY, board_id TEXT REFERENCES board(id),
-      vote_count INTEGER NOT NULL DEFAULT 0 CHECK(vote_count >= 0)
-    );
-    CREATE TABLE vote (
-      id TEXT PRIMARY KEY, user_id TEXT REFERENCES user(id),
-      post_id TEXT REFERENCES post(id), board_id TEXT REFERENCES board(id),
-      UNIQUE(board_id, user_id, post_id)
-    );
-    INSERT INTO user(id) VALUES ('actor'), ('victim');
-    INSERT INTO board(id) VALUES ('board-a'), ('board-b');
-    INSERT INTO post(id, board_id) VALUES ('post-a', 'board-a'), ('post-b', 'board-b');
-  `);
+  const setup = await pushSQLiteSchema(schema, db);
+  await setup.apply();
+  await client.execute("PRAGMA foreign_keys = ON");
+  for (const id of ["actor", "victim"]) {
+    await db.insert(schema.userTable).values({
+      id,
+      name: id,
+      email: id + "@example.invalid",
+      supabase_id: id,
+    });
+  }
+  await db.insert(schema.boardTable).values([
+    { id: "board-a", title: "Board A", state: 0 },
+    { id: "board-b", title: "Board B", state: 0 },
+  ]);
+  await db.insert(schema.postTable).values([
+    { id: "post-a", boardId: "board-a", content: "text", type: 0 },
+    { id: "post-b", boardId: "board-b", content: "text", type: 0 },
+  ]);
 });
-
 beforeEach(async () => {
   jest.clearAllMocks();
   mockPublish.mockResolvedValue(undefined);
@@ -143,16 +141,17 @@ describe.each(actions)("$name authorization", ({ name, run, count, event }) => {
     });
   });
 
-  it("preserves standard-link member access for an anonymous account", async () => {
+  it("rejects an anonymous account with a direct Member grant without writes or events", async () => {
     jest.mocked(verifySession).mockResolvedValue({
       isAuth: true,
       userId: "actor",
       supabaseId: "supabase-actor",
       isGuest: true,
     });
-    await expect(run("post-a", "actor", "board-a")).resolves.toEqual({
-      voteCount: count,
-    });
+    const before = await state();
+    await expect(run("post-a", "actor", "board-a")).rejects.toThrow();
+    expect(await state()).toEqual(before);
+    expect(mockPublish).not.toHaveBeenCalled();
   });
 
   it.each(["guest", "nonmember", "unauthenticated"])(

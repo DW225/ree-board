@@ -1,3 +1,12 @@
+jest.mock("./useBoardAccess", () => ({
+  useBoardAccess: () => ({
+    role: 1,
+    refresh: jest.fn(),
+    refreshAfterMutation: jest.fn(),
+    hasAccess: true,
+    revision: 0,
+  }),
+}));
 import type * as React from "react";
 import { useEffect } from "react";
 import { monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
@@ -57,7 +66,7 @@ function mount() {
   void PostProvider({
     children: null,
     boardId: "board",
-    initials: { posts: [], actions: [], votedPosts: [], members: [] },
+    initials: { role: 1, posts: [], actions: [], votedPosts: [], members: [] },
   });
   return jest.mocked(useEffect).mock.calls[0][0]();
 }

@@ -1,4 +1,7 @@
 "use client";
+import type { Member } from "@/lib/types/member";
+
+import type { User } from "@/lib/types/user";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -21,24 +24,24 @@ import {
   getMembersFromBoardWithExclusionAction,
 } from "@/lib/actions/member/action";
 import { Role, roleDisplayName } from "@/lib/constants/role";
-import { addMember } from "@/lib/signal/memberSignals";
+import { useBoardAccessContext } from "./PostProvider";
 import type { Board } from "@/lib/types/board";
 import { Check, Upload, Users } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 
 interface ImportMembersProps {
-  currentBoardId: string;
+  currentBoardId: Board["id"];
   onImportComplete?: () => void;
 }
 
 interface BoardMember {
-  id: string;
-  userId: string;
+  id: Member["id"];
+  userId: User["id"];
   role: Role;
   username: string;
   email: string;
-  boardId: string;
+  boardId: Board["id"];
   boardTitle: string;
 }
 
@@ -77,11 +80,12 @@ export default function ImportMembersComponent({
   currentBoardId,
   onImportComplete,
 }: Readonly<ImportMembersProps>) {
+  const { refreshAfterMutation } = useBoardAccessContext();
   const [isOpen, setIsOpen] = useState(false);
   const [availableBoards, setAvailableBoards] = useState<Board[]>([]);
-  const [selectedBoardId, setSelectedBoardId] = useState<string>("");
+  const [selectedBoardId, setSelectedBoardId] = useState<Board["id"]>("");
   const [boardMembers, setBoardMembers] = useState<BoardMember[]>([]);
-  const [selectedMembers, setSelectedMembers] = useState<Set<string>>(
+  const [selectedMembers, setSelectedMembers] = useState<Set<Member["id"]>>(
     new Set()
   );
   const [isLoading, setIsLoading] = useState(false);
@@ -109,7 +113,7 @@ export default function ImportMembersComponent({
   }, [currentBoardId]);
 
   const loadBoardMembers = useCallback(
-    async (boardId: string) => {
+    async (boardId: Board["id"]) => {
       const request = ++loadRequest.current;
       setSelectedBoardId(boardId);
       setBoardMembers([]);
@@ -148,7 +152,7 @@ export default function ImportMembersComponent({
     [currentBoardId]
   );
 
-  const handleMemberToggle = useCallback((memberId: string) => {
+  const handleMemberToggle = useCallback((memberId: Member["id"]) => {
     setSelectedMembers((prev) => {
       const newSet = new Set(prev);
       if (newSet.has(memberId)) {
@@ -191,20 +195,7 @@ export default function ImportMembersComponent({
       );
 
       if (result && typeof result === "object" && "imported" in result) {
-        const membersByUserId = new Map(
-          boardMembers.map((member) => [member.userId, member])
-        );
-
-        for (const importedMember of result.members) {
-          const member = membersByUserId.get(importedMember.userId);
-          if (!member) continue;
-          const newMemberSignal = {
-            ...importedMember,
-            username: member.username,
-            email: member.email,
-          };
-          addMember(newMemberSignal);
-        }
+        await refreshAfterMutation();
 
         toast.success(
           `Successfully imported ${result.imported} members` +

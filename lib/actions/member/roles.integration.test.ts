@@ -1,9 +1,15 @@
+import * as schema from "@/db/schema";
+import { pushSQLiteSchema } from "drizzle-kit/api";
 import type * as TestDatabase from "@/tests/helpers/database";
 import { Role } from "@/lib/constants/role";
 import { verifySession } from "@/lib/dal";
 import { db } from "@/lib/db/client";
 import { checkMemberRole } from "@/lib/db/member";
-import { bulkImportMembersAction, updateMemberRoleAction } from "./action";
+import {
+  bulkImportMembersAction,
+  updateMemberRoleAction,
+  getBoardAccessAction,
+} from "./action";
 
 jest.mock("@/lib/db/client", () =>
   jest
@@ -23,23 +29,19 @@ const state = async () =>
   (await client.execute("SELECT * FROM member ORDER BY id")).rows;
 
 beforeAll(async () => {
-  await client.executeMultiple(`
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE user (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL);
-    CREATE TABLE board (id TEXT PRIMARY KEY, title TEXT NOT NULL);
-    CREATE TABLE member (
-      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES user(id),
-      board_id TEXT NOT NULL REFERENCES board(id), role INTEGER NOT NULL,
-      created_at INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL DEFAULT 1,
-      UNIQUE(board_id,user_id)
-    );
-    INSERT INTO user VALUES ('actor','Actor','actor@example.com'),
-      ('alpha','Alpha','alpha@example.com'), ('beta','Beta','beta@example.com'),
-      ('gamma','Gamma','gamma@example.com'), ('outsider','Outsider','outsider@example.com');
-    INSERT INTO board VALUES ('source','Source'), ('target','Target');
-  `);
+  const setup = await pushSQLiteSchema(schema, db);
+  await setup.apply();
+  await client.execute("PRAGMA foreign_keys = ON");
+  for (const id of ["actor", "alpha", "beta", "gamma", "outsider"]) {
+    await db
+      .insert(schema.userTable)
+      .values({ id, name: id, email: id + "@example.com", supabase_id: id });
+  }
+  await db.insert(schema.boardTable).values([
+    { id: "source", title: "Source", state: 0 },
+    { id: "target", title: "Target", state: 0 },
+  ]);
 });
-
 beforeEach(async () => {
   jest.mocked(verifySession).mockResolvedValue({
     isAuth: true,
@@ -48,7 +50,7 @@ beforeEach(async () => {
     isGuest: false,
   });
   await client.executeMultiple(`
-    DELETE FROM member;
+    DELETE FROM member; UPDATE board SET team_id = NULL, visibility = 'private'; DELETE FROM team_member; DELETE FROM team;
     INSERT INTO member(id,user_id,board_id,role) VALUES
       ('actor-source','actor','source',0), ('actor-target','actor','target',0),
       ('alpha-source','alpha','source',0), ('beta-source','beta','source',1),
@@ -256,4 +258,113 @@ it("rejects client-supplied role grants in place of user IDs", async () => {
     ] as unknown as string[])
   ).rejects.toThrow();
   expect(await state()).toEqual(before);
+});
+
+async function inheritedOwner() {
+  await client.executeMultiple(`
+    INSERT INTO team (id, name) VALUES ('team', 'Product');
+    INSERT INTO team_member (id, team_id, user_id, role) VALUES ('owner-team', 'team', 'actor', 'owner'), ('member-team', 'team', 'outsider', 'member');
+    UPDATE board SET visibility = 'team', team_id = 'team';
+    DELETE FROM member WHERE user_id = 'actor';
+  `);
+}
+
+it("allows inherited owners to edit direct grants without converting inherited members", async () => {
+  await inheritedOwner();
+  expect(
+    await updateMemberRoleAction("target", "beta", Role.member)
+  ).toMatchObject({ ok: true });
+  expect(
+    await bulkImportMembersAction("target", "source", ["alpha"])
+  ).toMatchObject({ imported: 1 });
+  const before = await state();
+  await expect(
+    bulkImportMembersAction("target", "source", ["outsider"])
+  ).rejects.toThrow("no longer on the source board");
+  expect(await state()).toEqual(before);
+});
+
+it("rejects a direct role edit after inherited ownership is revoked before the transaction", async () => {
+  await inheritedOwner();
+  const transaction = db.transaction.bind(db);
+  const pending = jest
+    .spyOn(db, "transaction")
+    .mockImplementationOnce(async (callback, config) => {
+      await client.execute("DELETE FROM team_member WHERE user_id = 'actor'");
+      return transaction(callback, config);
+    });
+  const before = await state();
+  try {
+    await expect(
+      updateMemberRoleAction("target", "beta", Role.owner)
+    ).rejects.toThrow("Board owner access is required.");
+    expect(await state()).toEqual(before);
+  } finally {
+    pending.mockRestore();
+  }
+});
+
+it("serializes the effective roster without email or fabricated direct IDs", async () => {
+  await inheritedOwner();
+  const access = await getBoardAccessAction("target");
+  expect(access).toMatchObject({
+    role: Role.owner,
+    members: expect.arrayContaining([
+      expect.objectContaining({
+        id: null,
+        userId: "actor",
+        directRole: null,
+        teamRole: "owner",
+      }),
+    ]),
+  });
+  expect(access?.members.every((member) => !("email" in member))).toBe(true);
+});
+
+it("skips a stale import selection with inherited target access without creating a direct grant", async () => {
+  await inheritedOwner();
+  await client.execute(
+    "INSERT INTO member (id, user_id, board_id, role) VALUES ('outsider-source', 'outsider', 'source', 2)"
+  );
+  const before = await state();
+  expect(
+    await bulkImportMembersAction("target", "source", ["outsider"])
+  ).toEqual({ imported: 0, skipped: 1, members: [] });
+  expect(await state()).toEqual(before);
+});
+
+it("excludes people with inherited target access from direct import candidates", async () => {
+  await inheritedOwner();
+  await client.execute(
+    "INSERT INTO member (id, user_id, board_id, role) VALUES ('outsider-source', 'outsider', 'source', 2)"
+  );
+  const { getMembersFromBoardWithExclusionAction } = await import("./action");
+  expect(
+    await getMembersFromBoardWithExclusionAction("source", "target")
+  ).not.toEqual(
+    expect.arrayContaining([expect.objectContaining({ userId: "outsider" })])
+  );
+});
+
+it("does not project inherited write permissions for an anonymous session with a false local guest flag", async () => {
+  await inheritedOwner();
+  await client.execute(
+    "INSERT INTO member (id, user_id, board_id, role) VALUES ('actor-target', 'actor', 'target', 0)"
+  );
+  jest.mocked(verifySession).mockResolvedValue({
+    isAuth: true,
+    userId: "actor",
+    supabaseId: "actor",
+    isGuest: true,
+  });
+  const access = await getBoardAccessAction("target");
+  expect(access?.role).toBe(Role.guest);
+  expect(
+    access?.members.find(({ userId }) => userId === "actor")
+  ).toMatchObject({
+    role: Role.guest,
+    teamRole: null,
+    teamId: null,
+    teamName: null,
+  });
 });

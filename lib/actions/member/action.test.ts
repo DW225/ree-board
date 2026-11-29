@@ -38,6 +38,7 @@ jest.mock("@/lib/db/member", () => ({
   checkMemberRole: jest.fn(),
   fetchMembersByBoardID: jest.fn(async () => []),
   fetchMembersWithExclude: jest.fn(async () => []),
+  fetchEffectiveBoardMembers: jest.fn(async () => []),
   removeMember: jest.fn(),
 }));
 
@@ -119,12 +120,16 @@ it.each([Role.member, Role.guest])(
       boardId: " board ",
       role,
     });
-    expect(addMember).toHaveBeenCalledWith({
-      id: "id",
-      userId: "user",
-      boardId: "board",
-      role,
-    });
+    expect(addMember).toHaveBeenCalledWith(
+      {
+        id: "id",
+        userId: "user",
+        boardId: "board",
+        role,
+      },
+      "actor",
+      false
+    );
     jest
       .mocked(fetchMembersByBoardID)
       .mockImplementation(async (boardId) => [
@@ -172,8 +177,18 @@ it.each(["source", "target"])(
 
 it("uses both parsed board IDs for import lookup", async () => {
   await getMembersFromBoardWithExclusionAction(" source ", " target ");
-  expect(checkMemberRole).toHaveBeenCalledWith("actor", "source");
-  expect(checkMemberRole).toHaveBeenCalledWith("actor", "target");
+  expect(checkMemberRole).toHaveBeenCalledWith(
+    "actor",
+    "source",
+    undefined,
+    false
+  );
+  expect(checkMemberRole).toHaveBeenCalledWith(
+    "actor",
+    "target",
+    undefined,
+    false
+  );
   expect(fetchMembersWithExclude).toHaveBeenCalledWith(["source"], "target");
 });
 
@@ -212,12 +227,16 @@ it("does not forward caller timestamps in member grants", async () => {
     createdAt: new Date(0),
     updatedAt: new Date(0),
   });
-  expect(addMember).toHaveBeenCalledWith({
-    id: "id",
-    userId: "user",
-    boardId: "board",
-    role: Role.member,
-  });
+  expect(addMember).toHaveBeenCalledWith(
+    {
+      id: "id",
+      userId: "user",
+      boardId: "board",
+      role: Role.member,
+    },
+    "actor",
+    false
+  );
 });
 
 it("imports each user once with the stored source role", async () => {

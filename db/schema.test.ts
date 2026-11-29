@@ -146,22 +146,20 @@ it("rejects team links with missing teams or creators", async () => {
   ).rejects.toThrow(/FOREIGN KEY/);
 });
 
-it("keeps team-less private and Team-label boards valid", async () => {
-  await db.insert(schema.boardTable).values([
-    { id: "schema-private", title: "Private", state: 0 },
-    {
-      id: "schema-team-label",
-      title: "Team label",
-      state: 0,
-      visibility: "team",
-    },
-  ]);
+it("requires consistent Private and Team assignments", async () => {
+  await db
+    .insert(schema.boardTable)
+    .values({ id: "schema-private", title: "Private", state: 0 });
+  await expect(
+    client.execute(
+      "INSERT INTO board (id, title, state, visibility) VALUES ('schema-team-label', 'Team label', 0, 'team')"
+    )
+  ).rejects.toThrow(/CHECK/);
   const { rows } = await client.execute(
     "SELECT id, visibility, team_id FROM board WHERE id IN ('schema-private', 'schema-team-label') ORDER BY id"
   );
   expect(rows).toEqual([
     { id: "schema-private", visibility: "private", team_id: null },
-    { id: "schema-team-label", visibility: "team", team_id: null },
   ]);
 });
 
@@ -276,7 +274,7 @@ it("loads team relations and retains invitations after deleting their inviter", 
   });
 });
 
-it("does not grant board access to a team owner without direct board membership", async () => {
+it("grants inherited team ownership but does not grant access to Private boards", async () => {
   const teamId = await createTeam();
   await db.insert(schema.teamMemberTable).values({
     id: teamId,
@@ -291,12 +289,21 @@ it("does not grant board access to a team owner without direct board membership"
     state: 0,
     visibility: "team",
   });
-  await expect(checkMemberRole("team-user", teamId)).resolves.toBeNull();
+  await expect(checkMemberRole("team-user", teamId)).resolves.toBe(0);
+  await db.insert(schema.boardTable).values({
+    id: teamId + "-private",
+    title: "Private board",
+    state: 0,
+    visibility: "private",
+  });
+  await expect(
+    checkMemberRole("team-user", teamId + "-private")
+  ).resolves.toBeNull();
   await db.insert(schema.memberTable).values({
     id: teamId,
     boardId: teamId,
     userId: "team-user",
     role: 2,
   });
-  await expect(checkMemberRole("team-user", teamId)).resolves.toBe(2);
+  await expect(checkMemberRole("team-user", teamId)).resolves.toBe(0);
 });

@@ -1,6 +1,6 @@
 import { getTimeUntilExpiration } from "@/lib/utils/link-expiration";
 import { boardTable, linksTable, userTable } from "@/db/schema";
-import type { Role } from "@/lib/constants/role";
+import { Role } from "@/lib/constants/role";
 import { MS_PER_HOUR } from "@/lib/constants/time";
 import type { Board } from "@/lib/types/board";
 import type { Link, LinkWithCreator } from "@/lib/types/link";
@@ -8,6 +8,7 @@ import type { User } from "@/lib/types/user";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "./client";
+import { checkMemberRole } from "./member";
 
 /**
  * Creates a new magic link for a board
@@ -20,7 +21,8 @@ export async function createMagicLink(
   boardId: Board["id"],
   role: Role,
   creatorId: User["id"],
-  expirationHours: number = 0
+  expirationHours: number = 0,
+  sessionIsGuest = false
 ): Promise<Link> {
   // Generate unique token (pre-checks DB for uniqueness)
   const token = await generateUniqueToken();
@@ -29,18 +31,25 @@ export async function createMagicLink(
       ? new Date(Date.now() + expirationHours * MS_PER_HOUR)
       : null;
 
-  const [link] = await db
-    .insert(linksTable)
-    .values({
-      boardId,
-      token,
-      role,
-      creator: creatorId,
-      expiresAt,
-    })
-    .returning();
+  return db.transaction(async (trx) => {
+    if (
+      (await checkMemberRole(creatorId, boardId, trx, sessionIsGuest)) !==
+      Role.owner
+    )
+      throw new Error("Board owner access is required.");
+    const [link] = await trx
+      .insert(linksTable)
+      .values({
+        boardId,
+        token,
+        role,
+        creator: creatorId,
+        expiresAt,
+      })
+      .returning();
 
-  return link;
+    return link;
+  });
 }
 
 /**
@@ -100,24 +109,26 @@ export async function findLinkByToken(token: string): Promise<Link | null> {
 /**
  * Prepared statement for revoking a magic link
  */
-const prepareRevokeMagicLink = db
-  .delete(linksTable)
-  .where(
-    and(
-      eq(linksTable.id, sql.placeholder("linkId")),
-      eq(linksTable.boardId, sql.placeholder("boardId"))
-    )
-  )
-  .prepare();
 
 /**
  * Revokes (deletes) a magic link
  */
 export async function revokeMagicLink(
-  linkId: number,
-  boardId: Board["id"]
+  linkId: Link["id"],
+  boardId: Board["id"],
+  actorId: User["id"],
+  sessionIsGuest = false
 ): Promise<void> {
-  await prepareRevokeMagicLink.execute({ linkId, boardId });
+  await db.transaction(async (trx) => {
+    if (
+      (await checkMemberRole(actorId, boardId, trx, sessionIsGuest)) !==
+      Role.owner
+    )
+      throw new Error("Board owner access is required.");
+    await trx
+      .delete(linksTable)
+      .where(and(eq(linksTable.id, linkId), eq(linksTable.boardId, boardId)));
+  });
 }
 
 /**

@@ -1,18 +1,22 @@
 "use client";
+import type { User } from "@/lib/types/user";
+import type { Board } from "@/lib/types/board";
 
 import {
   createPostMessageProcessor,
   createTaskMessageProcessor,
 } from "@/lib/realtime/messageProcessors";
 import { EVENT_PREFIX } from "@/lib/utils/ably";
-import { useChannel } from "ably/react";
-import { useMemo } from "react";
+import { useAbly, useChannel, useConnectionStateListener } from "ably/react";
+import { useMemo, useEffect, useRef } from "react";
+import { useBoardAccessContext } from "./PostProvider";
+import { toast } from "sonner";
 import { LocalPostChannel } from "./LocalPostChannel";
 import type { BoardInitialData } from "./PostProvider";
 
 interface PostChannelProps {
-  boardId: string;
-  userId: string;
+  boardId: Board["id"];
+  userId: User["id"];
 }
 
 interface BoardMessage {
@@ -21,7 +25,7 @@ interface BoardMessage {
   extras?: { headers?: { user?: string | null } };
 }
 
-function useMessageDispatcher(userId: string) {
+function useMessageDispatcher(userId: User["id"]) {
   const postProcessor = useMemo(() => createPostMessageProcessor(), []);
   const taskProcessor = useMemo(() => createTaskMessageProcessor(), []);
   return useMemo(
@@ -47,6 +51,25 @@ export function AblyPostChannel({
   userId,
 }: Readonly<PostChannelProps>) {
   const dispatch = useMessageDispatcher(userId);
+  const client = useAbly();
+  const outage = useRef(false);
+  const { refresh, revision } = useBoardAccessContext();
+  useConnectionStateListener("connected", () => {
+    void refresh();
+  });
+  useEffect(() => {
+    if (revision === 0) return;
+    void client.auth
+      .authorize()
+      .then(() => {
+        outage.current = false;
+      })
+      .catch(() => {
+        if (!outage.current)
+          toast.error("Could not renew board connection. Please try again.");
+        outage.current = true;
+      });
+  }, [client, revision]);
   useChannel(`board:${boardId}`, dispatch);
   return null;
 }

@@ -21,14 +21,20 @@ it("keeps member consumers in sync through initialization, addition, and removal
     userId: "owner-user",
     role: Role.owner,
     username: "Owner",
-    email: "owner@example.invalid",
+    directRole: Role.owner,
+    teamRole: null,
+    teamId: null,
+    teamName: null,
   };
   const guest: MemberSignal = {
     id: "guest-membership",
     userId: "guest-user",
     role: Role.guest,
     username: "Guest",
-    email: "guest@example.invalid",
+    directRole: Role.guest,
+    teamRole: null,
+    teamId: null,
+    teamName: null,
   };
 
   initializeMemberSignals([owner]);
@@ -36,7 +42,7 @@ it("keeps member consumers in sync through initialization, addition, and removal
   addMember(guest);
   expect(memberSignal.value).toEqual([owner, guest]);
   updateMemberRole(guest.id, Role.member);
-  const updatedGuest = { ...guest, role: Role.member };
+  const updatedGuest = { ...guest, role: Role.member, directRole: Role.member };
   expect(memberSignal.value).toEqual([owner, updatedGuest]);
   removeMember(owner.id);
   expect(memberSignal.value).toEqual([updatedGuest]);
@@ -44,4 +50,31 @@ it("keeps member consumers in sync through initialization, addition, and removal
   memberSignalInitial([owner]);
   expect(membersSignal.value).toEqual([owner]);
   expect(memberSignal.value).toEqual([owner]);
+});
+
+it("keeps one user and retains inherited access after a direct grant is removed or lowered", () => {
+  const member: MemberSignal = {
+    id: "direct",
+    userId: "user",
+    username: "User",
+    role: Role.owner,
+    directRole: Role.owner,
+    teamRole: "member",
+    teamId: "team",
+    teamName: "Product",
+  };
+  initializeMemberSignals([member]);
+  addMember(member);
+  expect(membersSignal.value).toHaveLength(1);
+  updateMemberRole("direct", Role.guest);
+  expect(membersSignal.value[0]).toMatchObject({
+    role: Role.member,
+    directRole: Role.guest,
+  });
+  removeMember("direct");
+  expect(membersSignal.value).toEqual([
+    { ...member, id: null, directRole: null, role: Role.member },
+  ]);
+  removeMember(null);
+  expect(membersSignal.value).toHaveLength(1);
 });

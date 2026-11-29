@@ -1,10 +1,7 @@
-import { memberTable } from "@/db/schema";
+import { checkMemberRole } from "@/lib/db/member";
 import { validateLocalE2e } from "@/lib/config/localE2e";
-import { Role } from "@/lib/constants/role";
-import { db } from "@/lib/db/client";
 import { getUserBySupabaseId } from "@/lib/db/user";
 import { createClient } from "@/lib/utils/supabase/server";
-import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -27,18 +24,13 @@ export async function GET(
   if (error || !user) return new Response(null, { status: 401 });
   const internal = await getUserBySupabaseId(user.id);
   if (!internal) return new Response(null, { status: 401 });
-  const [membership] = await db
-    .select({ id: memberTable.id })
-    .from(memberTable)
-    .where(
-      and(
-        eq(memberTable.userId, internal.id),
-        eq(memberTable.boardId, boardId.data),
-        inArray(memberTable.role, [Role.owner, Role.member, Role.guest])
-      )
-    )
-    .limit(1);
-  if (!membership) return new Response(null, { status: 403 });
+  const role = await checkMemberRole(
+    internal.id,
+    boardId.data,
+    undefined,
+    Boolean(user.is_anonymous || internal.isGuest)
+  );
+  if (role === null) return new Response(null, { status: 403 });
   const lifetime = new AbortController();
   const expiry = setTimeout(() => {
     lifetime.abort();

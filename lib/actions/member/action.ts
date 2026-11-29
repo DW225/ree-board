@@ -10,10 +10,13 @@ import {
   fetchMembersWithExclude,
   removeMember,
   updateMemberRole,
+  checkMemberRole,
+  fetchEffectiveBoardMembers,
 } from "@/lib/db/member";
 import { findUserByEmail } from "@/lib/db/user";
 import type { Board } from "@/lib/types/board";
 import type { NewMember } from "@/lib/types/member";
+import type { MemberSignal } from "@/lib/types/member";
 import type { User } from "@/lib/types/user";
 import { logger } from "@/lib/utils/logger";
 import { emailSchema } from "@/lib/utils/validation";
@@ -61,13 +64,13 @@ export const addMemberToBoardAction = async (newMember: NewMember) => {
   const data = newMemberSchema.parse(newMember);
   return rbacWithAuth(
     data.boardId,
-    async (userId) => {
+    async (userId, _role, session) => {
       logger.logAction("addMemberToBoardAction", {
         userId,
         boardId: data.boardId,
         newMemberUserId: data.userId,
       });
-      return addMember(data);
+      return addMember(data, userId, session.isGuest);
     },
     Role.owner
   );
@@ -82,13 +85,18 @@ export const removeMemberFromBoardAction = async (
     .parse({ userId, boardId });
   return rbacWithAuth(
     data.boardId,
-    async (authenticatedUserId) => {
+    async (authenticatedUserId, _role, session) => {
       logger.logAction("removeMemberFromBoardAction", {
         userId: authenticatedUserId,
         boardId: data.boardId,
         removedUserId: data.userId,
       });
-      return removeMember(data.userId, data.boardId);
+      return removeMember(
+        data.userId,
+        data.boardId,
+        authenticatedUserId,
+        session.isGuest
+      );
     },
     Role.owner
   );
@@ -105,7 +113,7 @@ export const updateMemberRoleAction = async (
     .parse({ boardId, userId, role });
   return rbacWithAuth(
     data.boardId,
-    (authenticatedUserId) => {
+    (authenticatedUserId, _role, session) => {
       logger.logAction("updateMemberRoleAction", {
         userId: authenticatedUserId,
         boardId: data.boardId,
@@ -116,7 +124,8 @@ export const updateMemberRoleAction = async (
         data.userId,
         data.boardId,
         data.role,
-        authenticatedUserId
+        authenticatedUserId,
+        session.isGuest
       );
     },
     Role.owner
@@ -124,9 +133,9 @@ export const updateMemberRoleAction = async (
 };
 
 export const getBoardsWhereUserIsAdminAction = async () =>
-  actionWithAuth(async (userId) => {
+  actionWithAuth(async (userId, session) => {
     logger.logAction("getBoardsWhereUserIsAdminAction", { userId });
-    return await fetchBoardsWhereUserIsAdmin(userId);
+    return await fetchBoardsWhereUserIsAdmin(userId, session.isGuest);
   });
 
 export const getMembersFromBoardWithExclusionAction = async (
@@ -171,7 +180,7 @@ export const bulkImportMembersAction = async (
     async () =>
       rbacWithAuth(
         data.sourceBoardId,
-        async (userId) => {
+        async (userId, _role, session) => {
           logger.logAction("bulkImportMembersAction", {
             userId,
             boardId: data.targetBoardId,
@@ -194,11 +203,18 @@ export const bulkImportMembersAction = async (
               trx
             );
             if (
-              sourceByUserId.get(userId)?.role !== Role.owner ||
-              !existingMembers.some(
-                (member) =>
-                  member.userId === userId && member.role === Role.owner
-              )
+              (await checkMemberRole(
+                userId,
+                data.sourceBoardId,
+                trx,
+                session.isGuest
+              )) !== Role.owner ||
+              (await checkMemberRole(
+                userId,
+                data.targetBoardId,
+                trx,
+                session.isGuest
+              )) !== Role.owner
             ) {
               throw new Error("Board owner access is required.");
             }
@@ -210,7 +226,13 @@ export const bulkImportMembersAction = async (
                 );
               return member;
             });
-            const existingIds = new Set(existingMembers.map((m) => m.userId));
+            const effectiveMembers = await fetchEffectiveBoardMembers(
+              data.targetBoardId,
+              trx
+            );
+            const existingIds = new Set(
+              [...existingMembers, ...effectiveMembers].map((m) => m.userId)
+            );
             const membersToAdd = selectedMembers
               .filter((m) => !existingIds.has(m.userId))
               .map((m) => ({
@@ -232,4 +254,36 @@ export const bulkImportMembersAction = async (
       ),
     Role.owner
   );
+};
+
+export const getBoardAccessAction = async (
+  rawBoardId: unknown
+): Promise<{ role: Role; members: MemberSignal[] } | null> => {
+  const boardId = idSchema.parse(rawBoardId);
+  return actionWithAuth(async (userId, session) => {
+    const role = await checkMemberRole(
+      userId,
+      boardId,
+      undefined,
+      session.isGuest
+    );
+    if (role === null) return null;
+    const members = await fetchEffectiveBoardMembers(boardId);
+    return {
+      role,
+      members: members.map((member) => {
+        const guest = session.isGuest && member.userId === userId;
+        return {
+          id: member.id,
+          userId: member.userId,
+          username: member.username,
+          role: guest ? Role.guest : member.role,
+          directRole: member.directRole,
+          teamRole: guest ? null : member.teamRole,
+          teamId: guest ? null : member.teamId,
+          teamName: guest ? null : member.teamName,
+        };
+      }),
+    };
+  });
 };
