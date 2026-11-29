@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Route } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
+  // These component fixtures use mock endpoints and cannot run against the real app.
   test.skip(
     process.env.E2E_MOCK !== "1",
     "Uses isolated mock actions; real database boundaries are tested separately."
@@ -31,10 +32,8 @@ for (const account of ["signed-out", "guest", "ready", "already-member"]) {
         .getByRole("link", { name: "Sign in or create an account" })
         .getAttribute("href");
       expect(
-        new URL(href!, "https://board.example.invalid").searchParams.get(
-          "next"
-        ) === `/team/invite/${"p".repeat(24)}`
-      ).toBe(true);
+        new URL(href!, "https://board.example.invalid").searchParams.get("next")
+      ).toBe(`/team/invite/${"p".repeat(24)}`);
     } else if (account === "guest") {
       await page
         .getByRole("button", { name: "Upgrade account", exact: true })

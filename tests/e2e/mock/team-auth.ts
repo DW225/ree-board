@@ -6,5 +6,5 @@ export const useSupabaseSession = () => ({
   },
 });
 export const createClient = () => ({
-  auth: { signOut: async () => ({ error: null }) },
+  auth: { signOut: () => Promise.resolve({ error: null }) },
 });

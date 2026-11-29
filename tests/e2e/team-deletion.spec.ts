@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 const success = <T>(data: T) => ({ success: true, data });
 const preview = {
   teamId: "team",
@@ -9,7 +9,14 @@ const preview = {
     { id: "archived", title: "Past review", state: 1 },
   ],
 };
+async function openDeletionDialog(page: Page) {
+  await page.goto("/board/mock?review=team");
+  await page.getByRole("button", { name: "Delete team", exact: true }).click();
+  return page.getByRole("dialog");
+}
+
 test.beforeEach(async ({ page }) => {
+  // These component fixtures use mock endpoints and cannot run against the real app.
   test.skip(process.env.E2E_MOCK !== "1", "Uses only isolated mock actions.");
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === "http://127.0.0.1:3100"
@@ -92,9 +99,7 @@ test("preserves boards only after an explicit choice and locks repeated pending 
     calls++;
     held.resolve(route);
   });
-  await page.goto("/board/mock?review=team");
-  await page.getByRole("button", { name: "Delete team", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = await openDeletionDialog(page);
   await dialog.getByRole("radio", { name: /Keep boards as personal/ }).check();
   await dialog
     .getByRole("button", { name: "Delete team and keep boards", exact: true })
@@ -136,9 +141,7 @@ test("requires the exact current team name before permanent deletion", async ({
     requests.push(route.request().postDataJSON());
     return route.fulfill({ json: success({ mode: "delete", boardCount: 2 }) });
   });
-  await page.goto("/board/mock?review=team");
-  await page.getByRole("button", { name: "Delete team", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = await openDeletionDialog(page);
   await dialog.getByRole("radio", { name: /Permanently delete/ }).check();
   const name = dialog.getByLabel("Type Product to confirm");
   await name.fill("product");
@@ -190,9 +193,7 @@ test("keeps choices and input after a stale-set failure and refreshes only on ex
         })
       : route.fulfill({ json: success({ mode: "delete", boardCount: 2 }) });
   });
-  await page.goto("/board/mock?review=team");
-  await page.getByRole("button", { name: "Delete team", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = await openDeletionDialog(page);
   await dialog.getByRole("radio", { name: /Permanently delete/ }).check();
   const name = dialog.getByLabel("Type Product to confirm");
   await name.fill("Product");
@@ -248,9 +249,7 @@ test("retries a failed preview and uses one simple confirmation for an empty tea
     submitted = route.request().postDataJSON();
     return route.fulfill({ json: success({ mode: "delete", boardCount: 0 }) });
   });
-  await page.goto("/board/mock?review=team");
-  await page.getByRole("button", { name: "Delete team", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = await openDeletionDialog(page);
   await expect(
     dialog
       .getByRole("alert")
@@ -318,11 +317,7 @@ for (const width of [1280, 390])
     page,
   }) => {
     await page.setViewportSize({ width, height: 1000 });
-    await page.goto("/board/mock?review=team");
-    await page
-      .getByRole("button", { name: "Delete team", exact: true })
-      .click();
-    const dialog = page.getByRole("dialog");
+    const dialog = await openDeletionDialog(page);
     await expect(
       dialog.getByRole("radio", { name: /Permanently delete/ })
     ).toBeVisible();
@@ -355,9 +350,7 @@ test("hides unexpected transport details and retains the personal choice", async
       json: { error: "Unpublished database diagnostic details" },
     })
   );
-  await page.goto("/board/mock?review=team");
-  await page.getByRole("button", { name: "Delete team", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = await openDeletionDialog(page);
   await dialog.getByRole("radio", { name: /Keep boards as personal/ }).check();
   await dialog
     .getByRole("button", { name: "Delete team and keep boards", exact: true })
@@ -389,9 +382,7 @@ test("scrolls an overflowing board preview with the keyboard", async ({
       }),
     })
   );
-  await page.goto("/board/mock?review=team");
-  await page.getByRole("button", { name: "Delete team", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = await openDeletionDialog(page);
   const list = dialog.getByRole("list", { name: "Affected boards" });
   await expect(list.getByRole("listitem")).toHaveCount(40);
   await expect(dialog.getByRole("heading")).toBeFocused();

@@ -115,7 +115,7 @@ test("inline team creation keeps progress outside busy content, retains failed i
   await dialog
     .getByRole("button", { name: "Create team", exact: true })
     .click();
-  const input = dialog.getByLabel("Team name", { exact: true });
+  const input = dialog.getByRole("textbox", { name: "Team name", exact: true });
   await expect(input).toBeFocused();
   await input.fill(name);
   const sql = createSqlClient({ url: run.libsqlOrigin });
@@ -275,9 +275,7 @@ test("invitation signup requires explicit Join and removal preserves only direct
     await memberPage
       .getByRole("button", { name: "Join team", exact: true })
       .click();
-    await expect
-      .poll(() => new URL(memberPage.url()).pathname === teamPath)
-      .toBe(true);
+    await expect.poll(() => new URL(memberPage.url()).pathname).toBe(teamPath);
     await captureDestinationFocus(memberPage, info, "team-join", name);
     expect((await membership()).rows).toEqual([{ role: "member" }]);
     await memberPage.goto(`${teamPath}?view=settings`);
@@ -435,9 +433,7 @@ test("invitation signup requires explicit Join and removal preserves only direct
       page.getByRole("heading", { name: "Members", exact: true })
     ).toBeFocused();
     await memberPage.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect
-      .poll(() => new URL(memberPage.url()).pathname === "/board")
-      .toBe(true);
+    await expect.poll(() => new URL(memberPage.url()).pathname).toBe("/board");
     await captureDestinationFocus(
       memberPage,
       info,
@@ -462,9 +458,7 @@ test("invitation signup requires explicit Join and removal preserves only direct
     await memberPage
       .getByRole("button", { name: "Join team", exact: true })
       .click();
-    await expect
-      .poll(() => new URL(memberPage.url()).pathname === teamPath)
-      .toBe(true);
+    await expect.poll(() => new URL(memberPage.url()).pathname).toBe(teamPath);
     await memberPage.setViewportSize({ width: 390, height: 640 });
     const menu = memberPage.getByRole("button", { name: "Open menu" });
     await menu.focus();
@@ -558,8 +552,8 @@ test("password and email-code sign-in return to the team invitation without join
           .click();
       }
       await expect
-        .poll(() => new URL(memberPage.url()).pathname === invitation)
-        .toBe(true);
+        .poll(() => new URL(memberPage.url()).pathname)
+        .toBe(invitation);
       await expect(
         memberPage.getByRole("button", { name: "Join team", exact: true })
       ).toBeVisible();
@@ -596,15 +590,13 @@ test("temporary guest upgrades at a team invitation and joins only after registr
   const code = page.getByRole("dialog").locator("code");
   await expect(code).toContainText("/invite/");
   const guestInvitation = new URL((await code.innerText()).trim());
-  expect(guestInvitation.origin === run.appOrigin).toBe(true);
+  expect(guestInvitation.origin).toBe(run.appOrigin);
   const guestPage = await (await sessions()).newPage();
   await guestPage.goto(guestInvitation.href);
   await guestPage
     .getByRole("button", { name: "Verify for local test" })
     .click();
-  await expect
-    .poll(() => new URL(guestPage.url()).pathname === board)
-    .toBe(true);
+  await expect.poll(() => new URL(guestPage.url()).pathname).toBe(board);
   const sql = createSqlClient({ url: run.libsqlOrigin });
   try {
     const original = (
@@ -680,7 +672,7 @@ test("temporary guest upgrades at a team invitation and joins only after registr
     await expect(
       guestPage.getByRole("button", { name: "Join team", exact: true })
     ).toBeVisible();
-    expect(new URL(guestPage.url()).pathname === invitation).toBe(true);
+    expect(new URL(guestPage.url()).pathname).toBe(invitation);
     expect(await count()).toBe(0);
     const upgraded = (
       await sql.execute({
@@ -692,9 +684,7 @@ test("temporary guest upgrades at a team invitation and joins only after registr
     await guestPage
       .getByRole("button", { name: "Join team", exact: true })
       .click();
-    await expect
-      .poll(() => new URL(guestPage.url()).pathname === teamPath)
-      .toBe(true);
+    await expect.poll(() => new URL(guestPage.url()).pathname).toBe(teamPath);
     expect(await count()).toBe(1);
   } finally {
     sql.close();
@@ -718,9 +708,7 @@ for (const mode of ["personal", "delete"] as const) {
     await memberPage
       .getByRole("button", { name: "Join team", exact: true })
       .click();
-    await expect
-      .poll(() => new URL(memberPage.url()).pathname === path)
-      .toBe(true);
+    await expect.poll(() => new URL(memberPage.url()).pathname).toBe(path);
     await page.goto(path);
     const board = await createBoard(page, `Lifecycle active ${randomUUID()}`);
     const content = `Lifecycle content ${randomUUID()}`;
@@ -852,12 +840,8 @@ for (const mode of ["personal", "delete"] as const) {
       });
       await page.keyboard.press("Enter");
       await expect
-        .poll(
-          () =>
-            new URL(page.url()).pathname ===
-            (mode === "personal" ? "/board" : "/team")
-        )
-        .toBe(true);
+        .poll(() => new URL(page.url()).pathname)
+        .toBe(mode === "personal" ? "/board" : "/team");
       expect(
         (
           await sql.execute({
@@ -964,8 +948,8 @@ for (const mode of ["personal", "delete"] as const) {
         memberPage.getByRole("button", { name: "Add a card", exact: true })
       ).toHaveCount(0);
       await expect
-        .poll(() => new URL(memberPage.url()).pathname === "/board")
-        .toBe(true);
+        .poll(() => new URL(memberPage.url()).pathname)
+        .toBe("/board");
     } finally {
       sql.close();
     }

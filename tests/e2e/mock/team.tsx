@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import Navbar from "@/components/common/NavBar";
 import CreateTeamDialog from "@/components/team/CreateTeamDialog";
@@ -86,24 +86,27 @@ export default function TeamFixture({
   });
   const [boards, setBoards] = useState([makeBoard("team", "Product board")]);
   const [serverStatus, setServerStatus] = useState("");
-  const router = {
-    bfcacheId: "team-ui-fixture",
-    back() {},
-    forward() {},
-    prefetch() {},
-    replace() {},
-    push(url: string) {
-      globalThis.history.pushState(null, "", url);
-    },
-    refresh() {
-      fetch("/mock/team-data")
-        .then((response) => (response.ok ? response.json() : null))
-        .then((value: TeamData | null) => {
-          if (value) setData(value);
-        })
-        .catch(() => setServerStatus("Fixture refresh failed"));
-    },
-  };
+  const router = useMemo(
+    () => ({
+      bfcacheId: "team-ui-fixture",
+      back() {},
+      forward() {},
+      prefetch() {},
+      replace() {},
+      push(url: string) {
+        globalThis.history.pushState(null, "", url);
+      },
+      refresh() {
+        fetch("/mock/team-data")
+          .then((response) => (response.ok ? response.json() : null))
+          .then((value: TeamData | null) => {
+            if (value) setData(value);
+          })
+          .catch(() => setServerStatus("Fixture refresh failed"));
+      },
+    }),
+    []
+  );
   return (
     <AppRouterContext.Provider value={router}>
       <div className="min-h-screen bg-[#F8FAFC]">
@@ -147,21 +150,18 @@ export default function TeamFixture({
           {view === "boards" && (
             <>
               <nav aria-label="Board scope" className="flex flex-wrap gap-2">
-                {["team", "other", "dashboard"].map((next) => (
+                {[
+                  { scope: "team", title: "Product board" },
+                  { scope: "other", title: "Other board" },
+                  { scope: "dashboard", title: "Dashboard board" },
+                ].map(({ scope: next, title }) => (
                   <button
                     key={next}
                     className="rounded-md border px-4 py-2"
                     onClick={() => {
                       setScope(next);
                       setBoards([
-                        makeBoard(
-                          next === "dashboard" ? null : next,
-                          next === "team"
-                            ? "Product board"
-                            : next === "other"
-                              ? "Other board"
-                              : "Dashboard board"
-                        ),
+                        makeBoard(next === "dashboard" ? null : next, title),
                       ]);
                     }}
                   >
