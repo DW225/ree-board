@@ -119,11 +119,11 @@ test("local confirmation, password login, board persistence and collaboration", 
     .filter({ hasText: taskContent });
   await expect(memberTask).toBeVisible();
   await task.getByRole("button", { name: "Assign task to member" }).click();
-  await page.getByLabel("Search members").fill(member.email);
+  await page.getByLabel("Search members").fill(member.name);
   await page
     .getByRole("dialog")
     .getByRole("button")
-    .filter({ hasText: member.email })
+    .filter({ hasText: member.name })
     .click();
   await serviceFault("sql", "stop");
   try {
@@ -302,30 +302,30 @@ test("local confirmation, password login, board persistence and collaboration", 
     ).toHaveLength(0);
 
     await page.getByRole("button", { name: "View board members" }).click();
-    await page.getByPlaceholder("Search Members").fill(member.email);
+    await page.getByPlaceholder("Search Members").fill(member.name);
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "Remove", exact: true })
       .click();
-    const revoked = memberPage.waitForResponse(
-      (response) =>
-        response.url().endsWith(`/api/e2e/realtime/${boardId}`) &&
-        response.status() === 403,
-      { timeout: 65_000 }
-    );
     await page
-      .getByRole("dialog", { name: "Remove Member", exact: true })
+      .getByRole("dialog", { name: "Remove Direct Access", exact: true })
       .getByRole("button", { name: "Remove", exact: true })
       .click();
     await expect(
-      page.getByText("Member removed.", { exact: true })
+      page.getByText("Direct board access removed.", { exact: true })
     ).toBeVisible();
     expect(
       (await memberContext.request.get(`/api/e2e/realtime/${boardId}`)).status()
     ).toBe(403);
-    await revoked;
-    await expect(memberPage.getByTestId("local-realtime-status")).toHaveText(
-      "Reconnecting"
+    await memberPage.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect
+      .poll(() => new URL(memberPage.url()).pathname === "/board")
+      .toBe(true);
+    await expect(
+      memberPage.getByText("Your board access has ended.", { exact: true })
+    ).toBeVisible();
+    await expect(memberPage.getByTestId("local-realtime-status")).toHaveCount(
+      0
     );
   } finally {
     sql.close();
@@ -536,7 +536,7 @@ test("real email resend, single-use OTP, recovery, refresh and sign-out", async 
   }
   await logoutPage
     .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("button", { name: "LT", exact: true })
+    .locator('button[aria-haspopup="menu"]')
     .click();
   await logoutPage
     .getByRole("menuitem", { name: "Log out", exact: true })
