@@ -8,7 +8,11 @@ import type { Team } from "@/lib/types/team";
 import type { BoardWithRole } from "@/lib/types/board";
 import { Role } from "@/lib/constants/role";
 import { BoardState } from "@/lib/constants/board";
-import { boardsSignal, resetAllFilters } from "@/lib/signal/boardSignals";
+import {
+  addBoard,
+  boardsSignal,
+  resetAllFilters,
+} from "@/lib/signal/boardSignals";
 import HomeProvider from "./HomeProvider";
 
 jest.mock("react", () => ({
@@ -76,4 +80,14 @@ it("keeps same-scope controls mounted while a replacement array is installed", (
   effects.at(-1)?.();
   expect(boardsSignal.value[0].title).toBe("Updated retro");
   expect(render(replacement, "team")).toContain("Surviving board controls");
+});
+
+it("announces only the selected team's boards after other boards are added", () => {
+  const initialBoards = [board];
+  render(initialBoards, "team");
+  effects.at(-1)?.();
+  addBoard({ ...board, id: "personal", visibility: "private", teamId: null });
+  addBoard({ ...board, id: "other-team", teamId: "other" });
+
+  expect(render(initialBoards, "team")).toContain("1 board loaded.");
 });

@@ -126,6 +126,11 @@ test("preserves boards only after an explicit choice and locks repeated pending 
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Cancel", exact: true })
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeVisible();
   expect(calls).toBe(1);
   await request.fulfill({ json: success({ mode: "personal", boardCount: 2 }) });
   await expect(page).toHaveURL(/\/board$/);
@@ -150,6 +155,15 @@ test("requires the exact current team name before permanent deletion", async ({
     .click();
   await expect(name).toHaveAttribute("aria-invalid", "true");
   expect(requests).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Refresh preview" }).click();
+  await expect(name).toHaveValue("product");
+  await expect(name).toHaveAttribute("aria-invalid", "false");
+  await expect(dialog.locator("#delete-team-name-error")).toBeEmpty();
+  await dialog
+    .getByRole("button", { name: "Delete team and boards", exact: true })
+    .click();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  expect(requests).toHaveLength(0);
   await name.fill("  Product  ");
   await expect(name).toHaveAttribute("aria-invalid", "false");
   await dialog
@@ -165,6 +179,86 @@ test("requires the exact current team name before permanent deletion", async ({
     },
   ]);
 });
+for (const dismissal of ["Cancel", "Escape", "Close"]) {
+  test(`allows ${dismissal} during preview loading and ignores its late result after reopening`, async ({
+    page,
+  }) => {
+    const held = Promise.withResolvers<Route>();
+    let previews = 0;
+    await page.route("**/mock/preview-team-deletion", (route) => {
+      if (++previews === 1) {
+        held.resolve(route);
+        return;
+      }
+      return route.fulfill({
+        json: success({
+          ...preview,
+          teamName: "Current Product",
+          boards: [{ id: "current", title: "Current review", state: 0 }],
+        }),
+      });
+    });
+    const dialog = await openDeletionDialog(page);
+    const request = await held.promise;
+    await expect(dialog.getByRole("status")).toHaveText(
+      "Loading deletion preview..."
+    );
+    if (dismissal === "Escape") await page.keyboard.press("Escape");
+    else
+      await dialog
+        .getByRole("button", { name: dismissal, exact: true })
+        .click();
+    await expect(dialog).toBeHidden();
+    const opener = page.getByRole("button", {
+      name: "Delete team",
+      exact: true,
+    });
+    await expect(opener).toBeFocused();
+    await opener.click();
+    await expect(dialog.getByRole("heading")).toHaveText(
+      "Delete Current Product?"
+    );
+    await expect(
+      dialog.getByRole("button", { name: "Refresh preview" })
+    ).toBeEnabled();
+    const choice = dialog.getByRole("radio", {
+      name: /Keep boards as personal/,
+    });
+    await choice.focus();
+    await expect(choice).toBeFocused();
+    const finished = page.waitForEvent("requestfinished", {
+      predicate: (finishedRequest) => finishedRequest === request.request(),
+    });
+    if (dismissal === "Close") await request.fulfill({ status: 500 });
+    else
+      await request.fulfill({
+        json:
+          dismissal === "Cancel"
+            ? success(preview)
+            : { success: false, error: "owner_required" },
+      });
+    await finished;
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        })
+    );
+    await expect(choice).toBeFocused();
+    await expect(dialog.getByRole("heading")).toHaveText(
+      "Delete Current Product?"
+    );
+    await expect(
+      dialog.getByRole("list", { name: "Affected boards" })
+    ).toHaveText("Current review · Active");
+    await expect(
+      dialog.getByRole("alert").filter({ hasText: /.+/ })
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("radio", { name: /Permanently delete/ })
+    ).not.toBeChecked();
+  });
+}
 test("keeps choices and input after a stale-set failure and refreshes only on explicit request", async ({
   page,
 }) => {
@@ -315,7 +409,7 @@ test("retains a failed personal choice, leaves valid settings alone, and returns
 for (const width of [1280, 390])
   test(`fits deletion choices and keyboard focus at ${width}px`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.setViewportSize({ width, height: 1000 });
     const dialog = await openDeletionDialog(page);
     await expect(
@@ -335,7 +429,7 @@ for (const width of [1280, 390])
       dialog.getByRole("button", { name: "Cancel", exact: true })
     ).toBeFocused();
     await page.screenshot({
-      path: `.superpowers/sdd/2026-11-28-team-feature/task-8-${width}.png`,
+      path: testInfo.outputPath(`deletion-choices-${width}.png`),
       fullPage: true,
       animations: "disabled",
     });
@@ -421,7 +515,7 @@ test("scrolls an overflowing board preview with the keyboard", async ({
     )
     .toBe(true);
   await page.screenshot({
-    path: `.superpowers/sdd/2026-11-28-team-feature/task-8-fix1-scroll-${testInfo.project.name}.png`,
+    path: testInfo.outputPath("deletion-scroll.png"),
     fullPage: true,
     animations: "disabled",
   });

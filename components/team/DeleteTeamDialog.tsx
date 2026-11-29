@@ -38,36 +38,58 @@ export default function DeleteTeamDialog({
   const [nameError, setNameError] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const [pending, startTransition] = useTransition();
-  const busy = useRef(false);
+  const [loading, setLoading] = useState(false);
+  const [deleting, startTransition] = useTransition();
+  const busy = useRef<"preview" | "delete" | null>(null);
+  const previewRequest = useRef(0);
   const title = useRef<HTMLHeadingElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  function loadPreview() {
+  const pending = loading || deleting;
+  async function loadPreview() {
     if (busy.current) return;
-    busy.current = true;
+    busy.current = "preview";
+    const request = ++previewRequest.current;
+    setLoading(true);
     title.current?.focus();
     setPreview(null);
     setError("");
+    setNameError("");
     setStatus("Loading deletion preview...");
-    startTransition(async () => {
-      try {
-        const result = await previewTeamDeletionAction({ teamId });
-        if (!result.success) {
-          setError(TEAM_DELETION_ERROR_MESSAGES[result.error]);
-          setStatus("");
-          return;
-        }
-        setPreview(result.data);
-        setStatus(
-          "Deletion preview loaded. Review the current boards before confirming."
-        );
-      } catch {
-        setError(TEAM_DELETION_ERROR_MESSAGES.internal);
+    try {
+      const result = await previewTeamDeletionAction({ teamId });
+      if (request !== previewRequest.current) return;
+      if (!result.success) {
+        setError(TEAM_DELETION_ERROR_MESSAGES[result.error]);
         setStatus("");
-      } finally {
-        busy.current = false;
+        return;
       }
-    });
+      setPreview(result.data);
+      setStatus(
+        "Deletion preview loaded. Review the current boards before confirming."
+      );
+    } catch {
+      if (request !== previewRequest.current) return;
+      setError(TEAM_DELETION_ERROR_MESSAGES.internal);
+      setStatus("");
+    } finally {
+      if (request === previewRequest.current) {
+        busy.current = null;
+        setLoading(false);
+      }
+    }
+  }
+  function changeOpen(value: boolean) {
+    if (busy.current === "delete") return;
+    setOpen(value);
+    if (!value) {
+      previewRequest.current++;
+      busy.current = null;
+      setLoading(false);
+      return;
+    }
+    setMode(null);
+    setConfirmationName("");
+    return loadPreview();
   }
   function submit() {
     if (busy.current || !preview) return;
@@ -84,7 +106,7 @@ export default function DeleteTeamDialog({
       input.current?.focus();
       return;
     }
-    busy.current = true;
+    busy.current = "delete";
     title.current?.focus();
     setError("");
     setNameError("");
@@ -115,7 +137,7 @@ export default function DeleteTeamDialog({
         setError(TEAM_DELETION_ERROR_MESSAGES.internal);
         setStatus("");
       } finally {
-        busy.current = false;
+        busy.current = null;
       }
     });
   }
@@ -131,19 +153,7 @@ export default function DeleteTeamDialog({
         : "Delete team and keep boards";
   }
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(value) => {
-        if (busy.current) return;
-        setOpen(value);
-        if (value) {
-          setMode(null);
-          setConfirmationName("");
-          setNameError("");
-          loadPreview();
-        }
-      }}
-    >
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
         <Button
           variant="outline"
@@ -316,8 +326,8 @@ export default function DeleteTeamDialog({
               <Button
                 type="button"
                 variant="outline"
-                disabled={pending}
-                onClick={() => setOpen(false)}
+                disabled={deleting}
+                onClick={() => changeOpen(false)}
               >
                 Cancel
               </Button>
@@ -336,8 +346,8 @@ export default function DeleteTeamDialog({
           <Button
             type="button"
             variant="outline"
-            disabled={pending}
-            onClick={() => setOpen(false)}
+            disabled={deleting}
+            onClick={() => changeOpen(false)}
           >
             Cancel
           </Button>
