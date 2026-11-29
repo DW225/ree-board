@@ -20,6 +20,9 @@ import {
   removeBoard,
 } from "@/lib/signal/boardSignals";
 import type { Board, BoardWithRole } from "@/lib/types/board";
+import type { Team } from "@/lib/types/team";
+import type { User } from "@/lib/types/user";
+import BoardTeamSelect from "./BoardTeamSelect";
 import { boardTitleSchema } from "@/lib/utils/validation";
 import { useSignals } from "@preact/signals-react/runtime";
 import { Loader2, Lock, Users } from "lucide-react";
@@ -29,20 +32,29 @@ import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
 interface CreateBoardModalProps {
-  userID: string;
+  userID: User["id"];
+  initialTeamId?: Team["id"];
 }
 
 /** Renders the modal used to create a board. */
 export default function CreateBoardModal({
   userID,
+  initialTeamId,
 }: Readonly<CreateBoardModalProps>) {
   useSignals();
 
   const [title, setTitle] = useState("");
   const [titleError, setTitleError] = useState<string>("");
   const [description, setDescription] = useState("");
-  const [visibility, setVisibility] = useState<Board["visibility"]>("private");
+  const [visibility, setVisibility] = useState<Board["visibility"]>(
+    initialTeamId ? "team" : "private"
+  );
+  const [teamId, setTeamId] = useState<Team["id"] | null>(
+    initialTeamId ?? null
+  );
+  const [creatingTeam, setCreatingTeam] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const isBusy = isPending || creatingTeam;
 
   const open = createBoardModalOpenSignal.value;
 
@@ -53,7 +65,8 @@ export default function CreateBoardModal({
       setTitle("");
       setTitleError("");
       setDescription("");
-      setVisibility("private");
+      setVisibility(initialTeamId ? "team" : "private");
+      setTeamId(initialTeamId ?? null);
     }
   }
 
@@ -72,7 +85,8 @@ export default function CreateBoardModal({
   };
 
   const handleSubmit = () => {
-    if (isPending || !validateTitle(title)) return;
+    if (isBusy || !validateTitle(title) || (visibility === "team" && !teamId))
+      return;
 
     const newBoardId = nanoid();
     const newBoard: BoardWithRole = {
@@ -80,7 +94,7 @@ export default function CreateBoardModal({
       title: title.trim(),
       description: null,
       visibility,
-      teamId: null,
+      teamId: visibility === "team" ? teamId : null,
       state: BoardState.active,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -114,11 +128,11 @@ export default function CreateBoardModal({
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && isPending) return;
+        if (!nextOpen && isBusy) return;
         setOpen(nextOpen);
       }}
     >
-      <DialogContent className="sm:max-w-[520px] p-0 gap-0 rounded-xl border border-[#E2E8F0] shadow-lg overflow-hidden">
+      <DialogContent className="sm:max-w-[520px] max-h-[90dvh] p-0 gap-0 rounded-xl border border-[#E2E8F0] shadow-lg overflow-y-auto">
         {/* Header */}
         <DialogHeader className="px-6 pt-6 pb-5 border-b border-[#E2E8F0]">
           <DialogTitle className="text-lg font-bold text-[#0F172A]">
@@ -143,7 +157,7 @@ export default function CreateBoardModal({
               id="board-name"
               placeholder="e.g. Sprint 42 Retro"
               value={title}
-              disabled={isPending}
+              disabled={isBusy}
               onChange={(e) => {
                 setTitle(e.target.value);
                 if (titleError) validateTitle(e.target.value);
@@ -184,7 +198,7 @@ export default function CreateBoardModal({
           </div>
 
           <fieldset
-            disabled={isPending}
+            disabled={isBusy}
             aria-describedby="create-board-visibility-help"
           >
             <legend className="mb-1.5 text-sm font-medium text-[#0F172A]">
@@ -217,10 +231,19 @@ export default function CreateBoardModal({
               id="create-board-visibility-help"
               className="mt-1.5 text-xs text-[#64748B]"
             >
-              This setting does not change board access. Manage access in the
-              board member settings.
+              {visibility === "team"
+                ? "All members of the selected team receive access. Team Owners manage this board."
+                : "Only people with direct board access can open this board."}
             </p>
           </fieldset>
+          {visibility === "team" && (
+            <BoardTeamSelect
+              value={teamId}
+              onChange={setTeamId}
+              disabled={isBusy}
+              onBusyChange={setCreatingTeam}
+            />
+          )}
         </div>
 
         {/* Footer */}
@@ -233,7 +256,7 @@ export default function CreateBoardModal({
               type="button"
               variant="outline"
               onClick={() => setOpen(false)}
-              disabled={isPending}
+              disabled={isBusy}
               className="rounded-lg border-slate-200 hover:bg-slate-50 text-sm"
             >
               Cancel
@@ -241,7 +264,12 @@ export default function CreateBoardModal({
             <Button
               type="button"
               onClick={handleSubmit}
-              disabled={isPending || !title.trim() || !!titleError}
+              disabled={
+                isBusy ||
+                !title.trim() ||
+                !!titleError ||
+                (visibility === "team" && !teamId)
+              }
               className="rounded-lg bg-[#0F172A] hover:bg-[#1e293b] text-white text-sm font-medium px-4"
             >
               {isPending ? (

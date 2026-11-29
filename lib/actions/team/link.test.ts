@@ -1,13 +1,17 @@
 import { teamData } from "@/lib/utils/teamResult";
 import * as schema from "@/db/schema";
-import { pushSQLiteSchema } from "drizzle-kit/api";
 import type * as TestDatabase from "@/tests/helpers/database";
+import {
+  beforeTeamTransaction,
+  guestSessions,
+  initializeTeamDatabase,
+  session,
+} from "@/tests/helpers/team-fixtures";
 import { createHash } from "node:crypto";
 import { verifySession } from "@/lib/dal";
 import { db } from "@/lib/db/client";
 import { getTeamInvitePreview } from "@/lib/db/teamLink";
 import type { CreatedTeamLink } from "@/lib/types/team";
-import type { User } from "@/lib/types/user";
 import * as actions from "./link";
 
 jest.mock("server-only", () => ({}), { virtual: true });
@@ -50,19 +54,16 @@ it("returns safe expired-invitation feedback through the action contract", async
 });
 const now = Date.UTC(2030, 0, 1);
 const tokenOf = (created: CreatedTeamLink) => created.url.split("/").at(-1)!;
+const createLink = async (expirationHours = 0) =>
+  teamData(
+    await actions.createTeamLinkAction({ teamId: "team", expirationHours })
+  );
 const members = async () =>
   (await client.execute("SELECT * FROM team_member ORDER BY id")).rows;
 const links = async () =>
   (await client.execute("SELECT * FROM team_invitation ORDER BY id")).rows;
-function session(userId: User["id"] = "actor", isGuest = false) {
-  jest
-    .mocked(verifySession)
-    .mockResolvedValue({ isAuth: true, userId, supabaseId: userId, isGuest });
-}
 beforeAll(async () => {
-  const setup = await pushSQLiteSchema(schema, db);
-  await setup.apply();
-  await client.execute("PRAGMA foreign_keys = ON");
+  await initializeTeamDatabase();
   for (const id of ["actor", "alpha", "beta"])
     await db.insert(schema.userTable).values({
       id,
@@ -85,19 +86,13 @@ afterEach(() => jest.restoreAllMocks());
 it.each([0, 1, 24, 168, 720])(
   "stores supported expiry %s with only a SHA-256 token hash",
   async (expirationHours) => {
-    const created = teamData(
-      await actions.createTeamLinkAction({
-        teamId: "team",
-        expirationHours,
-      })
-    );
+    const created = await createLink(expirationHours);
     const token = tokenOf(created);
-    expect(token.length === 24).toBe(true);
+    expect(token).toHaveLength(24);
     const stored = await links();
     expect(stored).toHaveLength(1);
-    expect(
-      stored[0].token_hash === createHash("sha256").update(token).digest("hex")
-    ).toBe(true);
+    const hash = createHash("sha256").update(token).digest("hex");
+    expect(stored[0].token_hash).toBe(hash);
     expect(Object.keys(stored[0])).not.toContain("token");
     expect(created.link.expiresAt?.getTime() ?? null).toBe(
       expirationHours === 0 ? null : now + expirationHours * 3_600_000
@@ -128,12 +123,7 @@ it.each([-1, 2, "24", null])(
 );
 
 it("previews only minimal team metadata without writing a membership", async () => {
-  const created = teamData(
-    await actions.createTeamLinkAction({
-      teamId: "team",
-      expirationHours: 0,
-    })
-  );
+  const created = await createLink();
   const before = await members();
   expect(await getTeamInvitePreview(tokenOf(created))).toEqual({
     teamId: "team",
@@ -147,12 +137,7 @@ it("previews only minimal team metadata without writing a membership", async () 
 });
 
 it("reuses a Never link across accounts, joins repeatedly, and preserves an existing Owner role", async () => {
-  const created = teamData(
-    await actions.createTeamLinkAction({
-      teamId: "team",
-      expirationHours: 0,
-    })
-  );
+  const created = await createLink();
   const token = tokenOf(created);
   expect(teamData(await actions.joinTeamAction({ token }))).toEqual({
     teamId: "team",
@@ -182,12 +167,7 @@ it("reuses a Never link across accounts, joins repeatedly, and preserves an exis
 });
 
 it("keeps one membership during concurrent joins and permits a retry after contention", async () => {
-  const created = teamData(
-    await actions.createTeamLinkAction({
-      teamId: "team",
-      expirationHours: 0,
-    })
-  );
+  const created = await createLink();
   session("alpha");
   const results = await Promise.allSettled([
     actions.joinTeamAction({ token: tokenOf(created) }),
@@ -217,12 +197,7 @@ it("keeps one membership during concurrent joins and permits a retry after conte
 });
 
 it("expires exactly at the current instant", async () => {
-  const created = teamData(
-    await actions.createTeamLinkAction({
-      teamId: "team",
-      expirationHours: 1,
-    })
-  );
+  const created = await createLink(1);
   jest.mocked(Date.now).mockReturnValue(now + 3_600_000);
   expect(await getTeamInvitePreview(tokenOf(created))).toBeNull();
   session("alpha");
@@ -234,12 +209,7 @@ it("expires exactly at the current instant", async () => {
 });
 
 it("scopes revocation to the selected team", async () => {
-  const created = teamData(
-    await actions.createTeamLinkAction({
-      teamId: "team",
-      expirationHours: 0,
-    })
-  );
+  const created = await createLink();
   const before = await links();
   await expect(
     actions.revokeTeamLinkAction({ teamId: "other", linkId: created.link.id })
@@ -259,12 +229,7 @@ it("scopes revocation to the selected team", async () => {
 it.each(["revoked", "deleted"])(
   "rejects a %s link after it was previewed during sign-in",
   async (operation) => {
-    const created = teamData(
-      await actions.createTeamLinkAction({
-        teamId: "team",
-        expirationHours: 0,
-      })
-    );
+    const created = await createLink();
     const token = tokenOf(created);
     expect(await getTeamInvitePreview(token)).not.toBeNull();
     if (operation === "revoked")
@@ -287,20 +252,9 @@ it.each(["revoked", "deleted"])(
 );
 
 it("rechecks revocation before joining inside the write transaction", async () => {
-  const created = teamData(
-    await actions.createTeamLinkAction({
-      teamId: "team",
-      expirationHours: 0,
-    })
-  );
+  const created = await createLink();
   session("alpha");
-  const transaction = db.transaction.bind(db);
-  jest
-    .spyOn(db, "transaction")
-    .mockImplementationOnce(async (callback, config) => {
-      await client.execute("DELETE FROM team_invitation");
-      return transaction(callback, config);
-    });
+  beforeTeamTransaction(() => client.execute("DELETE FROM team_invitation"));
   const before = await members();
   await expect(
     actions.joinTeamAction({ token: tokenOf(created) })
@@ -308,19 +262,15 @@ it("rechecks revocation before joining inside the write transaction", async () =
   expect(await members()).toEqual(before);
 });
 
-it.each(["session", "local", "legacy-session"])(
-  "rejects a %s guest on all link actions",
-  async (kind) => {
-    const created = teamData(
-      await actions.createTeamLinkAction({
-        teamId: "team",
-        expirationHours: 0,
-      })
-    );
-    session("actor", kind !== "local");
-    await client.execute(
-      `UPDATE user SET is_guest = ${kind === "local" ? "1" : kind === "legacy-session" ? "NULL" : "0"} WHERE id = 'actor'`
-    );
+it.each(guestSessions)(
+  "rejects a $kind guest on all link actions",
+  async ({ isGuest, storedGuest }) => {
+    const created = await createLink();
+    session("actor", isGuest);
+    await client.execute({
+      sql: "UPDATE user SET is_guest = ? WHERE id = 'actor'",
+      args: [storedGuest],
+    });
     const beforeLinks = await links();
     const beforeMembers = await members();
     for (const action of [
@@ -344,12 +294,7 @@ it.each(["session", "local", "legacy-session"])(
 );
 
 it("rejects link management by a non-Owner", async () => {
-  const created = teamData(
-    await actions.createTeamLinkAction({
-      teamId: "team",
-      expirationHours: 0,
-    })
-  );
+  const created = await createLink();
   session("alpha");
   for (const action of [
     () => actions.createTeamLinkAction({ teamId: "team", expirationHours: 0 }),

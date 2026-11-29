@@ -26,6 +26,25 @@ jest.mock("nanoid", () => ({ nanoid: () => crypto.randomUUID() }));
 const boardId = "board-settings-test01";
 const otherBoardId = "board-settings-test02";
 const createdBoardId = "board-settings-test03";
+const newBoard = {
+  id: createdBoardId,
+  state: BoardState.active,
+};
+const accessCases = [
+  {
+    visibility: "private" as const,
+    teamId: null,
+    expectedMembers: [
+      { userId: "other-owner", role: Role.member },
+      { userId: "owner", role: Role.owner },
+    ],
+  },
+  {
+    visibility: "team" as const,
+    teamId: "owned-team",
+    expectedMembers: [{ userId: "other-owner", role: Role.member }],
+  },
+];
 const details = {
   title: "Updated board",
   description: "Sprint notes\nNext steps",
@@ -35,23 +54,44 @@ const details = {
 const state = () => db.select().from(boardTable).orderBy(boardTable.id);
 const grants = async () =>
   (await db.$client.execute("SELECT * FROM member ORDER BY id")).rows;
+const boardWrites = [
+  { operation: "update", write: () => updateBoardAction(boardId, details) },
+  { operation: "delete", write: () => deleteBoardAction(boardId) },
+];
+function beforeBoardTransaction(sql: string) {
+  const transaction = db.transaction.bind(db);
+  return jest
+    .spyOn(db, "transaction")
+    .mockImplementationOnce(async (callback, config) => {
+      await db.$client.execute(sql);
+      return transaction(callback, config);
+    });
+}
 
 beforeAll(async () => {
   const setup = await pushSQLiteSchema(schema, db);
   await setup.apply();
   await db.$client.execute("PRAGMA foreign_keys = ON");
-  await db.insert(userTable).values({
-    id: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-    supabase_id: "owner",
-  });
-  await db.insert(userTable).values({
-    id: "other-owner",
-    name: "Other owner",
-    email: "other@example.invalid",
-    supabase_id: "other-owner",
-  });
+  await db.insert(userTable).values([
+    {
+      id: "owner",
+      name: "Owner",
+      email: "owner@example.invalid",
+      supabase_id: "owner",
+    },
+    {
+      id: "other-owner",
+      name: "Other owner",
+      email: "other@example.invalid",
+      supabase_id: "other-owner",
+    },
+    {
+      id: "recipient",
+      name: "Recipient",
+      email: "recipient@example.invalid",
+      supabase_id: "recipient",
+    },
+  ]);
   await db.insert(schema.teamTable).values([
     { id: "owned-team", name: "Owned" },
     { id: "other-team", name: "Other" },
@@ -135,25 +175,6 @@ it("creates a Team board through team ownership without a direct creator grant",
     await db.select().from(memberTable).where(eq(memberTable.boardId, id))
   ).toEqual([]);
 });
-
-it.each(["public", null])(
-  "rejects invalid visibility on creation: %j",
-  async (visibility) => {
-    const before = await state();
-    await expect(
-      createBoardAction(
-        {
-          id: createdBoardId,
-          title: "Invalid visibility",
-          state: BoardState.active,
-          visibility: visibility as unknown as "private",
-        },
-        []
-      )
-    ).rejects.toThrow();
-    expect(await state()).toEqual(before);
-  }
-);
 
 it("saves and reads all settings on only the selected board", async () => {
   const otherBefore = (await state()).find(
@@ -293,24 +314,15 @@ it("strips fields outside board settings", async () => {
   });
 });
 
-it.each(["update", "delete"])(
-  "rejects %s when ownership is revoked before the write transaction",
-  async (operation) => {
-    const transaction = db.transaction.bind(db);
-    const pending = jest
-      .spyOn(db, "transaction")
-      .mockImplementationOnce(async (callback, config) => {
-        await db.$client.execute("DELETE FROM member WHERE user_id = 'owner'");
-        return transaction(callback, config);
-      });
+it.each(boardWrites)(
+  "rejects $operation when ownership is revoked before the write transaction",
+  async ({ write }) => {
+    const pending = beforeBoardTransaction(
+      "DELETE FROM member WHERE user_id = 'owner'"
+    );
     const before = await state();
     try {
-      const { deleteBoardAction } = await import("./action");
-      await expect(
-        operation === "update"
-          ? updateBoardAction(boardId, details)
-          : deleteBoardAction(boardId)
-      ).rejects.toThrow();
+      await expect(write()).rejects.toThrow();
       expect(await state()).toEqual(before);
     } finally {
       pending.mockRestore();
@@ -318,9 +330,9 @@ it.each(["update", "delete"])(
   }
 );
 
-it.each(["update", "delete"])(
-  "rechecks inherited ownership before %s writes",
-  async (operation) => {
+it.each(boardWrites)(
+  "rechecks inherited ownership before $operation writes",
+  async ({ write }) => {
     await db.$client
       .executeMultiple(`INSERT INTO team (id, name) VALUES ('write-team', 'Product');
     INSERT INTO team_member (id, team_id, user_id, role) VALUES ('write-owner', 'write-team', 'owner', 'owner');
@@ -330,22 +342,11 @@ it.each(["update", "delete"])(
       updateBoardAction(boardId, { description: "Inherited owner" })
     ).resolves.toMatchObject({ description: "Inherited owner" });
     const before = await state();
-    const transaction = db.transaction.bind(db);
-    const pending = jest
-      .spyOn(db, "transaction")
-      .mockImplementationOnce(async (callback, config) => {
-        await db.$client.execute(
-          "DELETE FROM team_member WHERE id = 'write-owner'"
-        );
-        return transaction(callback, config);
-      });
+    const pending = beforeBoardTransaction(
+      "DELETE FROM team_member WHERE id = 'write-owner'"
+    );
     try {
-      const { deleteBoardAction } = await import("./action");
-      await expect(
-        operation === "update"
-          ? updateBoardAction(boardId, details)
-          : deleteBoardAction(boardId)
-      ).rejects.toThrow();
+      await expect(write()).rejects.toThrow();
       expect(await state()).toEqual(before);
     } finally {
       pending.mockRestore();
@@ -423,20 +424,28 @@ it.each(["missing", "guest", "invalid"])(
 );
 
 it.each([
-  { visibility: "team" as const },
-  { visibility: "private" as const, teamId: "owned-team" },
-  { visibility: "team" as const, teamId: "other-team" },
-])("rejects an invalid or unowned creation destination: %j", async (access) => {
+  { reason: "public visibility", changes: { visibility: "public" } },
+  { reason: "null visibility", changes: { visibility: null } },
+  { reason: "missing team ID", changes: { visibility: "team" } },
+  {
+    reason: "private team ID",
+    changes: { visibility: "private", teamId: "owned-team" },
+  },
+  {
+    reason: "unowned team",
+    changes: { visibility: "team", teamId: "other-team" },
+  },
+  { reason: "invalid state", changes: { state: 99 } },
+])("rejects creation with $reason without writing", async ({ changes }) => {
   const before = await state();
   const beforeGrants = await grants();
   await expect(
     createBoardAction(
       {
-        id: createdBoardId,
+        ...newBoard,
         title: "Rejected board",
-        state: BoardState.active,
-        ...access,
-      },
+        ...changes,
+      } as unknown as Parameters<typeof createBoardAction>[0],
       []
     )
   ).rejects.toThrow();
@@ -477,17 +486,14 @@ it.each(["session", "local", "legacy-session"])(
     );
     const before = await state();
     const beforeGrants = await grants();
-    for (const access of [
-      { visibility: "private" as const, teamId: null },
-      { visibility: "team" as const, teamId: "owned-team" },
-    ]) {
+    for (const { visibility, teamId } of accessCases) {
       await expect(
         createBoardAction(
           {
-            id: createdBoardId,
+            ...newBoard,
             title: "Denied board",
-            state: BoardState.active,
-            ...access,
+            visibility,
+            teamId,
           },
           []
         )
@@ -543,15 +549,9 @@ it("moves through team access and Private access without changing board identity
 
 it("rechecks destination ownership inside a move transaction", async () => {
   const before = await state();
-  const transaction = db.transaction.bind(db);
-  const pending = jest
-    .spyOn(db, "transaction")
-    .mockImplementationOnce(async (callback, config) => {
-      await db.$client.execute(
-        "UPDATE team_member SET role = 'member' WHERE id = 'owned-team-owner'"
-      );
-      return transaction(callback, config);
-    });
+  const pending = beforeBoardTransaction(
+    "UPDATE team_member SET role = 'member' WHERE id = 'owned-team-owner'"
+  );
   try {
     await expect(
       updateBoardAction(boardId, { visibility: "team", teamId: "owned-team" })
@@ -596,26 +596,19 @@ it.each(["removed", "demoted"])(
       userId: "other-owner",
       role: "owner",
     });
-    const transaction = db.transaction.bind(db);
-    const pending = jest
-      .spyOn(db, "transaction")
-      .mockImplementationOnce(async (callback, config) => {
-        await db.$client.execute(
-          change === "removed"
-            ? "DELETE FROM team_member WHERE id = 'owned-team-owner'"
-            : "UPDATE team_member SET role = 'member' WHERE id = 'owned-team-owner'"
-        );
-        return transaction(callback, config);
-      });
+    const pending = beforeBoardTransaction(
+      change === "removed"
+        ? "DELETE FROM team_member WHERE id = 'owned-team-owner'"
+        : "UPDATE team_member SET role = 'member' WHERE id = 'owned-team-owner'"
+    );
     const before = await state();
     const beforeGrants = await grants();
     try {
       await expect(
         createBoardAction(
           {
-            id: createdBoardId,
+            ...newBoard,
             title: "Optional recipients",
-            state: BoardState.active,
             visibility: "team",
             teamId: "owned-team",
           },
@@ -649,25 +642,51 @@ it.each(["removed", "demoted"])(
   }
 );
 
-it.each(["private", "team"] as const)(
-  "rolls back %s creation when a later recipient insert fails",
-  async (visibility) => {
+it.each(accessCases)(
+  "skips the creator and repeated recipients when creating a $visibility board",
+  async ({ visibility, teamId, expectedMembers }) => {
+    await createBoardAction(
+      {
+        ...newBoard,
+        title: "Shared board",
+        visibility,
+        teamId,
+      },
+      [
+        "owner@example.invalid",
+        "other@example.invalid",
+        "other@example.invalid",
+        "missing@example.invalid",
+        "owner@example.invalid",
+      ]
+    );
+    const members = await db
+      .select({ userId: memberTable.userId, role: memberTable.role })
+      .from(memberTable)
+      .where(eq(memberTable.boardId, createdBoardId))
+      .orderBy(memberTable.userId);
+    expect(members).toEqual(expectedMembers);
+  }
+);
+
+it.each(accessCases)(
+  "rolls back $visibility creation when a later recipient insert fails",
+  async ({ visibility, teamId }) => {
     const before = await state();
     const beforeGrants = await grants();
     await db.$client.execute(
-      `CREATE TRIGGER fail_second_recipient BEFORE INSERT ON member WHEN NEW.board_id = '${createdBoardId}' AND NEW.user_id = 'owner' AND EXISTS (SELECT 1 FROM member WHERE board_id = NEW.board_id AND user_id = 'other-owner') BEGIN SELECT RAISE(ABORT, 'recipient failure'); END`
+      `CREATE TRIGGER fail_second_recipient BEFORE INSERT ON member WHEN NEW.board_id = '${createdBoardId}' AND NEW.user_id = 'recipient' AND EXISTS (SELECT 1 FROM member WHERE board_id = NEW.board_id AND user_id = 'other-owner') BEGIN SELECT RAISE(ABORT, 'recipient failure'); END`
     );
     try {
       await expect(
         createBoardAction(
           {
-            id: createdBoardId,
+            ...newBoard,
             title: "Rollback",
-            state: BoardState.active,
             visibility,
-            teamId: visibility === "team" ? "owned-team" : null,
+            teamId,
           },
-          ["other@example.invalid", "owner@example.invalid"]
+          ["other@example.invalid", "recipient@example.invalid"]
         )
       ).rejects.toMatchObject({
         cause: expect.objectContaining({
@@ -681,19 +700,6 @@ it.each(["private", "team"] as const)(
     }
   }
 );
-
-it("rejects malformed creation state without writing", async () => {
-  const before = await state();
-  const beforeGrants = await grants();
-  await expect(
-    createBoardAction(
-      { id: createdBoardId, title: "Invalid state", state: 99 as BoardState },
-      []
-    )
-  ).rejects.toThrow();
-  expect(await state()).toEqual(before);
-  expect(await grants()).toEqual(beforeGrants);
-});
 
 it("accepts archived state on creation", async () => {
   await createBoardAction(
@@ -722,17 +728,16 @@ it("promotes a weaker direct grant on a Private move", async () => {
   expect(grant.updatedAt.getTime()).toBeGreaterThan(946684800000);
 });
 
-it.each(["private", "team"] as const)(
-  "preserves optional registered recipients for a current %s board Owner",
-  async (visibility) => {
+it.each(accessCases)(
+  "preserves optional registered recipients for a current $visibility board Owner",
+  async ({ visibility, teamId, expectedMembers }) => {
     await expect(
       createBoardAction(
         {
-          id: createdBoardId,
+          ...newBoard,
           title: "Optional recipients",
-          state: BoardState.active,
           visibility,
-          teamId: visibility === "team" ? "owned-team" : null,
+          teamId,
         },
         ["other@example.invalid"]
       )
@@ -746,6 +751,6 @@ it.each(["private", "team"] as const)(
         expect.objectContaining({ userId: "other-owner", role: Role.member }),
       ])
     );
-    expect(members).toHaveLength(visibility === "private" ? 2 : 1);
+    expect(members).toHaveLength(expectedMembers.length);
   }
 );

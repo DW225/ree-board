@@ -12,9 +12,10 @@ import type {
   TeamDeletionResult,
 } from "@/lib/types/team";
 import type { User } from "@/lib/types/user";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "./client";
+import { newMemberRows } from "./member";
 import { requireTeamOwner } from "./team";
 
 export class TeamDeletionError extends Error {
@@ -66,7 +67,7 @@ async function readPreview(
     .orderBy(boardTable.id);
   return { ...team, boards };
 }
-export async function previewTeamDeletion(
+export function previewTeamDeletion(
   teamId: Team["id"],
   actorId: User["id"],
   sessionIsGuest: boolean
@@ -76,7 +77,7 @@ export async function previewTeamDeletion(
     return readPreview(teamId, trx);
   });
 }
-export async function deleteTeam(
+export function deleteTeam(
   input: TeamDeletionInput,
   actorId: User["id"],
   sessionIsGuest: boolean
@@ -98,22 +99,19 @@ export async function deleteTeam(
       )
         throw new TeamDeletionError("stale_name");
       if (input.mode === "personal") {
-        const ownerGrant = trx
+        const ownerGrants = preview.boards.map((board) => ({
+          id: nanoid(),
+          boardId: board.id,
+          userId: actorId,
+          role: Role.owner,
+        }));
+        await trx
           .insert(memberTable)
-          .values({
-            id: sql.placeholder("id"),
-            boardId: sql.placeholder("boardId"),
-            userId: actorId,
-            role: Role.owner,
-          })
+          .select(newMemberRows(trx, ownerGrants))
           .onConflictDoUpdate({
             target: [memberTable.boardId, memberTable.userId],
             set: { role: Role.owner },
-          })
-          .prepare();
-        for (const board of preview.boards) {
-          await ownerGrant.execute({ id: nanoid(), boardId: board.id });
-        }
+          });
         await trx
           .update(boardTable)
           .set({ visibility: "private", teamId: null })

@@ -1,6 +1,11 @@
 import * as schema from "@/db/schema";
-import { pushSQLiteSchema } from "drizzle-kit/api";
 import type * as TestDatabase from "@/tests/helpers/database";
+import {
+  beforeTeamTransaction,
+  guestSessions,
+  initializeTeamDatabase,
+  session,
+} from "@/tests/helpers/team-fixtures";
 import { createHash, randomUUID } from "node:crypto";
 import { verifySession } from "@/lib/dal";
 import { db } from "@/lib/db/client";
@@ -8,7 +13,6 @@ import * as deletionDatabase from "@/lib/db/teamDeletion";
 import { leaveTeam } from "@/lib/db/team";
 import { Role } from "@/lib/constants/role";
 import { BoardState } from "@/lib/constants/board";
-import type { User } from "@/lib/types/user";
 import type { TeamDeletionInput } from "@/lib/types/team";
 import type { Row } from "@libsql/client";
 import { previewTeamDeletionAction, deleteTeamAction } from "./delete";
@@ -55,11 +59,6 @@ async function snapshot(): Promise<Record<(typeof tables)[number], Row[]>> {
   );
   return Object.fromEntries(result) as Record<(typeof tables)[number], Row[]>;
 }
-function session(userId: User["id"] = "actor", isGuest = false) {
-  jest
-    .mocked(verifySession)
-    .mockResolvedValue({ isAuth: true, userId, supabaseId: userId, isGuest });
-}
 const input = (
   mode: TeamDeletionInput["mode"] = "personal"
 ): TeamDeletionInput => ({
@@ -69,9 +68,7 @@ const input = (
   ...(mode === "delete" ? { confirmationName: "Product" } : {}),
 });
 beforeAll(async () => {
-  const setup = await pushSQLiteSchema(schema, db);
-  await setup.apply();
-  await client.execute("PRAGMA foreign_keys = ON");
+  await initializeTeamDatabase();
 });
 beforeEach(async () => {
   session();
@@ -161,6 +158,8 @@ beforeEach(async () => {
       boardId: "active",
       userId: "actor",
       role: Role.guest,
+      createdAt: new Date("2020-03-01"),
+      updatedAt: new Date("2020-04-01"),
     },
     {
       id: "member-active",
@@ -203,40 +202,74 @@ it("previews active and archived IDs only for a registered Owner, without writes
   });
   expect(await snapshot()).toEqual(before);
 });
-it("preserves all board content, metadata and direct sharing, and promotes only the acting Owner", async () => {
-  const before = await snapshot();
-  expect(await deleteTeamAction(input())).toEqual({
-    success: true,
-    data: { mode: "personal", boardCount: 2 },
-  });
-  const after = await snapshot();
-  expect(after.board).toEqual(
-    before.board.map((row) =>
-      row.team_id === "team"
-        ? { ...row, team_id: null, visibility: "private" }
-        : row
-    )
-  );
-  for (const table of ["user", "post", "vote", "action", "links"] as const)
-    expect(after[table]).toEqual(before[table]);
-  for (const grant of before.member)
-    expect(after.member).toContainEqual(
-      grant.id === "actor-direct" ? { ...grant, role: Role.owner } : grant
-    );
-  expect(after.member).toHaveLength(before.member.length + 1);
-  expect(after.member).toContainEqual(
-    expect.objectContaining({
-      board_id: "archived",
-      user_id: "actor",
-      role: Role.owner,
-    })
-  );
-  for (const table of ["team", "team_member", "team_invitation"] as const)
-    expect(after[table]).toEqual(
-      before[table].filter((row) =>
-        table === "team" ? row.id !== "team" : row.team_id !== "team"
+it.each([Role.guest, Role.owner])(
+  "preserves all board content, metadata and direct sharing, and retains the acting Owner's grant identity and timestamps from role %s",
+  async (role) => {
+    await client.execute({
+      sql: "UPDATE member SET role = ? WHERE id = 'actor-direct'",
+      args: [role],
+    });
+    const before = await snapshot();
+    expect(await deleteTeamAction(input())).toEqual({
+      success: true,
+      data: { mode: "personal", boardCount: 2 },
+    });
+    const after = await snapshot();
+    expect(after.board).toEqual(
+      before.board.map((row) =>
+        row.team_id === "team"
+          ? { ...row, team_id: null, visibility: "private" }
+          : row
       )
     );
+    for (const table of ["user", "post", "vote", "action", "links"] as const)
+      expect(after[table]).toEqual(before[table]);
+    for (const grant of before.member)
+      expect(after.member).toContainEqual(
+        grant.id === "actor-direct" ? { ...grant, role: Role.owner } : grant
+      );
+    expect(after.member).toHaveLength(before.member.length + 1);
+    expect(after.member).toContainEqual(
+      expect.objectContaining({
+        board_id: "archived",
+        user_id: "actor",
+        role: Role.owner,
+      })
+    );
+    for (const table of ["team", "team_member", "team_invitation"] as const)
+      expect(after[table]).toEqual(
+        before[table].filter((row) =>
+          table === "team" ? row.id !== "team" : row.team_id !== "team"
+        )
+      );
+  }
+);
+it("converts a board set larger than a bulk insert parameter limit", async () => {
+  await client.execute(`
+    WITH RECURSIVE sequence(value) AS (
+      SELECT 1 UNION ALL SELECT value + 1 FROM sequence WHERE value < 9000
+    )
+    INSERT INTO board (id, title, team_id, visibility, state)
+    SELECT 'scale-' || value, 'Scale board ' || value, 'team', 'team', 0 FROM sequence
+  `);
+  const previewResult = await previewTeamDeletionAction({ teamId: "team" });
+  if (!previewResult.success) throw new Error("Expected a successful preview");
+  const expectedBoardIds = previewResult.data.boards.map(({ id }) => id);
+  expect(expectedBoardIds).toHaveLength(9002);
+  await expect(
+    deleteTeamAction({ ...input(), expectedBoardIds })
+  ).resolves.toEqual({
+    success: true,
+    data: { mode: "personal", boardCount: 9002 },
+  });
+  const converted = await client.execute(`
+    SELECT COUNT(*) AS count FROM board
+    JOIN member ON member.board_id = board.id
+    WHERE (board.id IN ('active', 'archived') OR board.id GLOB 'scale-*')
+      AND board.team_id IS NULL AND board.visibility = 'private'
+      AND member.user_id = 'actor' AND member.role = ${Role.owner}
+  `);
+  expect(converted.rows[0].count).toBe(9002);
 });
 it("permanently deletes both board states and dependent rows but leaves unrelated data unchanged", async () => {
   const before = await snapshot();
@@ -264,15 +297,19 @@ it("permanently deletes both board states and dependent rows but leaves unrelate
       )
     );
 });
-it.each(["Wrong", "product", undefined])(
-  "rejects mismatched confirmation %s without any change",
-  async (confirmationName) => {
+it.each([
+  { confirmationName: "Wrong", error: "stale_name" },
+  { confirmationName: "product", error: "stale_name" },
+  { confirmationName: undefined, error: "invalid_input" },
+])(
+  "rejects mismatched confirmation $confirmationName without any change",
+  async ({ confirmationName, error }) => {
     const before = await snapshot();
     await expect(
       deleteTeamAction({ ...input("delete"), confirmationName })
     ).resolves.toEqual({
       success: false,
-      error: confirmationName === undefined ? "invalid_input" : "stale_name",
+      error,
     });
     expect(await snapshot()).toEqual(before);
   }
@@ -292,108 +329,118 @@ it.each([
   expect(await snapshot()).toEqual(before);
 });
 it.each([
-  "member",
-  "outsider",
-  "session-guest",
-  "local-guest",
-  "legacy-session-guest",
-])("denies preview and deletion for %s", async (kind) => {
-  session(
-    kind === "member"
-      ? "inherited"
-      : kind === "outsider"
-        ? "outsider"
-        : "actor",
-    kind.includes("session")
-  );
-  if (kind === "local-guest" || kind === "legacy-session-guest")
-    await client.execute(
-      `UPDATE user SET is_guest=${kind === "local-guest" ? 1 : "NULL"} WHERE id='actor'`
-    );
-  const before = await snapshot();
-  const error =
-    kind === "member" || kind === "outsider"
-      ? "owner_required"
-      : "registered_required";
-  await expect(previewTeamDeletionAction({ teamId: "team" })).resolves.toEqual({
-    success: false,
-    error,
-  });
-  for (const mode of ["personal", "delete"] as const)
-    await expect(deleteTeamAction(input(mode))).resolves.toEqual({
+  {
+    kind: "member",
+    userId: "inherited",
+    isGuest: false,
+    storedGuest: 0,
+    error: "owner_required",
+  },
+  {
+    kind: "outsider",
+    userId: "outsider",
+    isGuest: false,
+    storedGuest: 0,
+    error: "owner_required",
+  },
+  ...guestSessions.map(({ kind, ...guest }) => ({
+    ...guest,
+    kind: `${kind}-guest`,
+    userId: "actor",
+    error: "registered_required",
+  })),
+])(
+  "denies preview and deletion for $kind",
+  async ({ userId, isGuest, storedGuest, error }) => {
+    session(userId, isGuest);
+    await client.execute({
+      sql: "UPDATE user SET is_guest = ? WHERE id = ?",
+      args: [storedGuest, userId],
+    });
+    const before = await snapshot();
+    await expect(
+      previewTeamDeletionAction({ teamId: "team" })
+    ).resolves.toEqual({
       success: false,
       error,
     });
-  expect(await snapshot()).toEqual(before);
-});
-it.each(["owner", "account", "boards", "replacement", "name"])(
-  "rechecks mutable %s state after auth and inside the transaction",
-  async (kind) => {
-    const transaction = db.transaction.bind(db);
-    jest
-      .spyOn(db, "transaction")
-      .mockImplementationOnce(async (callback, config) => {
-        if (kind === "owner")
-          await client.execute(
-            "UPDATE team_member SET role='member' WHERE id='actor-team'"
-          );
-        if (kind === "account")
-          await client.execute("UPDATE user SET is_guest=1 WHERE id='actor'");
-        if (kind === "boards")
-          await db.insert(schema.boardTable).values({
-            id: "new",
-            title: "New",
-            teamId: "team",
-            visibility: "team",
-            state: BoardState.active,
-          });
-        if (kind === "replacement")
-          await client.executeMultiple(
-            "UPDATE board SET team_id=NULL,visibility='private' WHERE id='archived'; UPDATE board SET team_id='team',visibility='team' WHERE id='private';"
-          );
-        if (kind === "name")
-          await client.execute(
-            "UPDATE team SET name='Renamed' WHERE id='team'"
-          );
-        return transaction(callback, config);
+    for (const mode of ["personal", "delete"] as const)
+      await expect(deleteTeamAction(input(mode))).resolves.toEqual({
+        success: false,
+        error,
       });
-    await expect(
-      deleteTeamAction(input(kind === "name" ? "delete" : "personal"))
-    ).resolves.toEqual({
+    expect(await snapshot()).toEqual(before);
+  }
+);
+const boardSetChanges = [
+  {
+    kind: "added",
+    change: async () =>
+      db.insert(schema.boardTable).values({
+        id: "new",
+        title: "New",
+        teamId: "team",
+        visibility: "team",
+        state: BoardState.active,
+      }),
+  },
+  {
+    kind: "same-count",
+    change: () =>
+      client.executeMultiple(
+        "UPDATE board SET team_id=NULL,visibility='private' WHERE id='archived'; UPDATE board SET team_id='team',visibility='team' WHERE id='private';"
+      ),
+  },
+];
+it.each([
+  {
+    kind: "owner",
+    change: () =>
+      client.execute(
+        "UPDATE team_member SET role='member' WHERE id='actor-team'"
+      ),
+    mode: "personal" as const,
+    error: "owner_required",
+  },
+  {
+    kind: "account",
+    change: () => client.execute("UPDATE user SET is_guest=1 WHERE id='actor'"),
+    mode: "personal" as const,
+    error: "registered_required",
+  },
+  ...boardSetChanges.map((testCase) => ({
+    ...testCase,
+    mode: "personal" as const,
+    error: "stale_boards",
+  })),
+  {
+    kind: "name",
+    change: () =>
+      client.execute("UPDATE team SET name='Renamed' WHERE id='team'"),
+    mode: "delete" as const,
+    error: "stale_name",
+  },
+])(
+  "rechecks mutable $kind state after auth and inside the transaction",
+  async ({ change, mode, error }) => {
+    beforeTeamTransaction(change);
+    await expect(deleteTeamAction(input(mode))).resolves.toEqual({
       success: false,
-      error:
-        kind === "name"
-          ? "stale_name"
-          : kind === "boards" || kind === "replacement"
-            ? "stale_boards"
-            : kind === "owner"
-              ? "owner_required"
-              : "registered_required",
+      error,
     });
     expect(
       (await client.execute("SELECT * FROM team WHERE id='team'")).rows
     ).toHaveLength(1);
   }
 );
-it.each(["added", "same-count"])(
-  "rejects a %s board set after preview and supports an explicit fresh preview",
-  async (change) => {
+it.each(boardSetChanges)(
+  "rejects a $kind board set after preview and supports an explicit fresh preview",
+  async ({ change }) => {
     const previewResult = await previewTeamDeletionAction({ teamId: "team" });
     if (!previewResult.success)
       throw new Error("Expected a successful preview");
     const preview = previewResult.data;
-    if (change === "added")
-      await db.insert(schema.boardTable).values({
-        id: "new",
-        title: "New",
-        teamId: "team",
-        visibility: "team",
-        state: BoardState.active,
-      });
-    else
-      await client.executeMultiple(
-        "UPDATE board SET team_id=NULL,visibility='private' WHERE id='archived'; UPDATE board SET team_id='team',visibility='team' WHERE id='private';"
-      );
+    await change();
     const before = await snapshot();
     await expect(
       deleteTeamAction({

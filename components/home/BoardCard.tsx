@@ -118,6 +118,7 @@ const BoardCard: FC<BoardCardProps> = ({ board, isOwner = false }) => {
           currentTitle={board.title}
           currentDescription={board.description}
           currentVisibility={board.visibility}
+          currentTeamId={board.teamId}
           open={isEditDialogOpen}
           onOpenChange={setIsEditDialogOpen}
         />

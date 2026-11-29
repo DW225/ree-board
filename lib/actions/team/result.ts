@@ -8,14 +8,10 @@ export async function teamResult<T>(
   try {
     return { success: true, data: await operation() };
   } catch (cause) {
-    return {
-      success: false,
-      error:
-        cause instanceof TeamOperationError
-          ? cause.code
-          : cause instanceof ZodError
-            ? "invalid_input"
-            : "internal",
-    };
+    if (cause instanceof TeamOperationError)
+      return { success: false, error: cause.code };
+    if (cause instanceof ZodError)
+      return { success: false, error: "invalid_input" };
+    return { success: false, error: "internal" };
   }
 }

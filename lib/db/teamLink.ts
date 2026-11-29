@@ -69,7 +69,7 @@ export async function getTeamInvitePreview(
   return preview ?? null;
 }
 
-export async function createTeamLink(
+export function createTeamLink(
   teamId: Team["id"],
   expirationHours: (typeof TEAM_LINK_EXPIRATION_HOURS)[number],
   actorId: User["id"],
@@ -106,7 +106,7 @@ export async function createTeamLink(
   });
 }
 
-export async function listTeamLinks(
+export function listTeamLinks(
   teamId: Team["id"],
   actorId: User["id"],
   sessionIsGuest: boolean
@@ -148,7 +148,7 @@ export async function revokeTeamLink(
   });
 }
 
-export async function joinTeam(
+export function joinTeam(
   token: string,
   actorId: User["id"],
   sessionIsGuest: boolean

@@ -8,6 +8,7 @@ import {
 } from "@/lib/db/teamLink";
 import type {
   CreatedTeamLink,
+  TeamActionResult,
   TeamJoinResult,
   TeamLinkView,
 } from "@/lib/types/team";
@@ -19,7 +20,6 @@ import {
 import { headers } from "next/headers";
 import { z } from "zod";
 import { teamResult } from "./result";
-import type { TeamActionResult } from "@/lib/types/team";
 import { actionWithAuth } from "../actionWithAuth";
 
 export async function createTeamLinkAction(

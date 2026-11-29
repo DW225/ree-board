@@ -27,7 +27,7 @@ import {
 import { db, withDbRetry } from "./client";
 import type { SQLWrapper } from "drizzle-orm";
 
-export const addMember = async (
+export const addMember = (
   newMember: NewMember,
   actorId?: User["id"],
   sessionIsGuest = false
@@ -56,7 +56,7 @@ export const addMember = async (
     : insert(db);
 };
 
-export const removeMember = async (
+export const removeMember = (
   userID: User["id"],
   boardId: Board["id"],
   actorId: User["id"],
@@ -328,9 +328,9 @@ export const fetchEffectiveBoardMembers = async (
   boardId: Board["id"],
   trx?: Transaction
 ): Promise<BoardMemberView[]> =>
-  trx
+  await (trx
     ? effectiveMembersQuery(trx).prepare().execute({ boardId })
-    : withDbRetry(() => prepareEffectiveBoardMembers.execute({ boardId }));
+    : withDbRetry(() => prepareEffectiveBoardMembers.execute({ boardId })));
 
 export const fetchMembersWithExclude = async (
   boardIds: Board["id"][],
@@ -369,6 +369,29 @@ export const fetchMembersWithExclude = async (
     .innerJoin(boardTable, eq(memberTable.boardId, boardTable.id))
     .where(whereConditions);
 };
+
+export function newMemberRows(
+  connection: typeof db | Transaction,
+  members: Pick<NewMember, "id" | "userId" | "boardId" | "role">[]
+) {
+  return (
+    connection
+      .select({
+        id: sql<Member["id"]>`json_extract(value, '$.id')`.as("id"),
+        userId: sql<User["id"]>`json_extract(value, '$.userId')`.as("user_id"),
+        boardId: sql<Board["id"]>`json_extract(value, '$.boardId')`.as(
+          "board_id"
+        ),
+        role: sql<Role>`json_extract(value, '$.role')`.as("role"),
+        createdAt: sql<Date>`${memberTable.createdAt.default}`.as("created_at"),
+        updatedAt: sql<Date>`${memberTable.updatedAt.default}`.as("updated_at"),
+      })
+      // One JSON parameter avoids SQLite's per-statement bind limit.
+      .from(sql`json_each(${JSON.stringify(members)})`)
+      // SQLite requires WHERE to separate SELECT from the upsert clause.
+      .where(sql`true`)
+  );
+}
 
 export const bulkAddMembers = async (
   members: NewMember[],

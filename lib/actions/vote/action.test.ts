@@ -1,18 +1,15 @@
 import * as schema from "@/db/schema";
-import { pushSQLiteSchema } from "drizzle-kit/api";
 /// <reference types="jest" />
 import type * as TestDatabase from "@/tests/helpers/database";
+import { seedActionBoards } from "@/tests/helpers/board-fixtures";
 import { Role } from "@/lib/constants/role";
 import { verifySession } from "@/lib/dal";
 import { db } from "@/lib/db/client";
 import { DownVotePostAction, UpVotePostAction } from "./action";
-import type * as Crypto from "node:crypto";
 
 jest.mock("@/lib/dal", () => ({ verifySession: jest.fn() }));
 jest.mock("@/lib/utils/logger", () => ({ logger: { debug: jest.fn() } }));
-jest.mock("nanoid", () => ({
-  nanoid: () => jest.requireActual<typeof Crypto>("node:crypto").randomUUID(),
-}));
+jest.mock("nanoid", () => ({ nanoid: () => crypto.randomUUID() }));
 jest.mock("@/lib/db/client", () =>
   jest
     .requireActual<typeof TestDatabase>("@/tests/helpers/database")
@@ -40,21 +37,7 @@ const actions = [
 ];
 
 beforeAll(async () => {
-  const setup = await pushSQLiteSchema(schema, db);
-  await setup.apply();
-  await client.execute("PRAGMA foreign_keys = ON");
-  for (const id of ["actor", "victim"]) {
-    await db.insert(schema.userTable).values({
-      id,
-      name: id,
-      email: id + "@example.invalid",
-      supabase_id: id,
-    });
-  }
-  await db.insert(schema.boardTable).values([
-    { id: "board-a", title: "Board A", state: 0 },
-    { id: "board-b", title: "Board B", state: 0 },
-  ]);
+  await seedActionBoards(db, "victim");
   await db.insert(schema.postTable).values([
     { id: "post-a", boardId: "board-a", content: "text", type: 0 },
     { id: "post-b", boardId: "board-b", content: "text", type: 0 },

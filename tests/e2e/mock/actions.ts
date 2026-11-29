@@ -1,3 +1,5 @@
+import { Role } from "@/lib/constants/role";
+import { membersSignal } from "@/lib/signal/memberSignals";
 import type { Post } from "@/lib/types/post";
 import type { Board, NewBoard } from "@/lib/types/board";
 
@@ -8,7 +10,9 @@ export const createBoardAction = async (board: NewBoard) => {
 
 export const updateBoardAction = async (
   boardId: string,
-  details: Partial<Pick<Board, "title" | "description" | "visibility">>
+  details: Partial<
+    Pick<Board, "title" | "description" | "visibility" | "teamId">
+  >
 ) => {
   const response = await fetch("/mock/board-settings", {
     method: "POST",
@@ -101,3 +105,22 @@ export const addMemberToBoardAction = () =>
   Promise.reject(new Error("Invite is outside this fixture"));
 export const removeMemberFromBoardAction = () =>
   Promise.reject(new Error("Removal is outside this fixture"));
+
+export const getBoardAccessAction = async () => ({
+  role: Role.owner,
+  members: membersSignal.peek(),
+});
+
+export const getOwnedTeamsAction = async () => {
+  const response = await fetch("/mock/owned-teams");
+  if (!response.ok) throw new Error("Could not load teams. Please try again.");
+  return { success: true, data: await response.json() };
+};
+export const createTeamAction = async (raw: unknown) => {
+  const response = await fetch("/mock/create-team", {
+    method: "POST",
+    body: JSON.stringify(raw),
+  });
+  if (!response.ok) throw new Error("Could not create team. Please try again.");
+  return { success: true, data: await response.json() };
+};

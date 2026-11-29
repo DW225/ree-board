@@ -39,7 +39,7 @@ const teamsQuery = db
   )
   .prepare();
 
-export async function fetchTeams(userId: User["id"]): Promise<TeamWithRole[]> {
+export function fetchTeams(userId: User["id"]): Promise<TeamWithRole[]> {
   return teamsQuery.execute({ userId });
 }
 
@@ -97,7 +97,7 @@ const membersQuery = db
   )
   .prepare();
 
-export async function fetchTeamMembers(
+export function fetchTeamMembers(
   teamId: Team["id"]
 ): Promise<TeamMemberView[]> {
   return membersQuery.execute({ teamId });
@@ -149,7 +149,7 @@ async function assertTeamOwnerRemains(
   if (!owner) throw new TeamOperationError("last_owner");
 }
 
-export async function createTeam(
+export function createTeam(
   name: Team["name"],
   actorId: User["id"],
   sessionIsGuest: boolean
@@ -180,7 +180,7 @@ export async function renameTeam(
   });
 }
 
-export async function findTeamUser(
+export function findTeamUser(
   teamId: Team["id"],
   email: User["email"],
   actorId: User["id"],
