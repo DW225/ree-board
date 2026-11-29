@@ -59,6 +59,7 @@ it("keeps one native output while loading and gates a changed scope before old r
   expect(render([board], "team")).not.toContain("Surviving board controls");
   effects.at(-1)?.();
   expect(render([board], "team")).toContain("Surviving board controls");
+  expect(render([board], "team")).toContain("1 board loaded.");
   const next = render([], "other");
   expect(next).toContain("<output");
   expect(next).toContain("Loading boards...");

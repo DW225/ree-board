@@ -121,10 +121,9 @@ it.each(["invite", "external", "default", "navigation-failure"])(
     );
     if (destination === "default") expect(reload).toHaveBeenCalledTimes(1);
     else
-      expect(
-        assign.mock.calls[0]?.[0] ===
-          (destination === "external" ? "/board" : next)
-      ).toBe(true);
+      expect(assign.mock.calls[0]?.[0]).toBe(
+        destination === "external" ? "/board" : next
+      );
     if (destination === "navigation-failure") {
       const logged = jest
         .mocked(console.error)
@@ -135,6 +134,43 @@ it.each(["invite", "external", "default", "navigation-failure"])(
         .join(" ");
       expect(logged.includes(next)).toBe(false);
     }
+  }
+);
+
+it.each([true, false])(
+  "announces both upgrade steps when emailVerified is %s",
+  async (emailVerified) => {
+    jest
+      .mocked(upgradeGuestAccount)
+      .mockResolvedValue({ success: true, needsOtp: true, emailVerified });
+    const status = () =>
+      visit(render(), (element) => element.type === "output")?.props.children;
+    visit(
+      render(),
+      (element) => element.props.id === "email"
+    )?.props.onChange?.({
+      target: { value: "member@example.invalid" },
+    });
+    visit(render(), (element) => element.type === "form")?.props.onSubmit?.({
+      preventDefault() {},
+    });
+    expect(status()).toBe("Sending verification code...");
+    await flush();
+    expect(status()).toBe(
+      emailVerified
+        ? "Email verified. Enter your display name."
+        : "Verification code sent. Enter the code and your display name."
+    );
+    visit(render(), (element) => element.props.id === "name")?.props.onChange?.(
+      {
+        target: { value: "Member" },
+      }
+    );
+    visit(render(), (element) => element.type === "form")?.props.onSubmit?.({
+      preventDefault() {},
+    });
+    expect(status()).toBe("Verifying account...");
+    await flush();
   }
 );
 

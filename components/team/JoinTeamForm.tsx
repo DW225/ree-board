@@ -18,6 +18,14 @@ import { useRef, useState, useTransition } from "react";
 
 export type TeamInviteAccountState =
   "signed-out" | "guest" | "ready" | "already-member";
+const accountDescriptions: Record<TeamInviteAccountState, string> = {
+  "signed-out":
+    "Sign in or create an account, then return here to join the team.",
+  guest: "Upgrade your temporary account, then return here to join the team.",
+  "already-member":
+    "You are already a member of this team. Your role will stay the same.",
+  ready: "Join as a Member to access this team's boards.",
+};
 interface JoinTeamFormProps {
   token: string;
   preview: TeamInvitePreview | null;
@@ -63,48 +71,25 @@ export default function JoinTeamForm({
       }
     });
   };
-  return (
-    <Card className="w-full max-w-md">
-      <CardHeader>
-        <h1 className="break-words text-2xl font-semibold">
-          {preview ? `Join ${preview.teamName}` : "Team invitation"}
-        </h1>
-        <CardDescription>
-          {!preview
-            ? "This invitation link is invalid or expired. Ask a Team Owner for a new link."
-            : account === "signed-out"
-              ? "Sign in or create an account, then return here to join the team."
-              : account === "guest"
-                ? "Upgrade your temporary account, then return here to join the team."
-                : account === "already-member"
-                  ? "You are already a member of this team. Your role will stay the same."
-                  : "Join as a Member to access this team's boards."}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <p
-          role="status"
-          aria-atomic="true"
-          className="text-sm text-muted-foreground"
-        >
-          {message}
-        </p>
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      </CardContent>
-      <CardFooter className="flex flex-col items-stretch gap-3">
-        {!preview ? (
-          <Button asChild variant="outline">
-            <Link href="/board">Go to boards</Link>
-          </Button>
-        ) : account === "signed-out" ? (
+  function renderAction() {
+    if (!preview) {
+      return (
+        <Button asChild variant="outline">
+          <Link href="/board">Go to boards</Link>
+        </Button>
+      );
+    }
+    switch (account) {
+      case "signed-out":
+        return (
           <Button asChild>
             <Link href={`/?next=${encodeURIComponent(invitePath)}`}>
               Sign in or create an account
             </Link>
           </Button>
-        ) : account === "guest" ? (
+        );
+      case "guest":
+        return (
           <Button
             ref={upgradeButton}
             type="button"
@@ -112,15 +97,46 @@ export default function JoinTeamForm({
           >
             Upgrade account
           </Button>
-        ) : account === "already-member" ? (
+        );
+      case "already-member":
+        return (
           <Button asChild>
             <Link href={`/team/${preview.teamId}`}>Open team</Link>
           </Button>
-        ) : (
+        );
+      case "ready":
+        return (
           <Button type="button" disabled={pending} onClick={join}>
             Join team
           </Button>
-        )}
+        );
+    }
+  }
+  return (
+    <Card className="w-full max-w-md">
+      <CardHeader>
+        <h1 className="break-words text-2xl font-semibold">
+          {preview ? `Join ${preview.teamName}` : "Team invitation"}
+        </h1>
+        <CardDescription>
+          {preview
+            ? accountDescriptions[account]
+            : "This invitation link is invalid or expired. Ask a Team Owner for a new link."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <output
+          aria-atomic="true"
+          className="block text-sm text-muted-foreground"
+        >
+          {message}
+        </output>
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      </CardContent>
+      <CardFooter className="flex flex-col items-stretch gap-3">
+        {renderAction()}
       </CardFooter>
       {preview && account === "guest" && (
         <UpgradeAccountDialog

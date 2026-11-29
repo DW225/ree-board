@@ -1,16 +1,11 @@
 import type * as React from "react";
-import {
-  Children,
-  isValidElement,
-  useRef,
-  useState,
-  useTransition,
-} from "react";
+import { Children, isValidElement } from "react";
 import { useRouter } from "next/navigation";
 import {
   previewTeamDeletionAction,
   deleteTeamAction,
 } from "@/lib/actions/team/delete";
+import { mockComponentHooks } from "@/tests/helpers/component-hooks";
 import DeleteTeamDialog from "./DeleteTeamDialog";
 
 jest.mock("react", () => ({
@@ -33,16 +28,9 @@ const preview = {
   teamName: "Product",
   boards: [{ id: "board", title: "Review", state: 0 }],
 };
-let state: unknown[];
-let refs: { current: unknown }[];
-let cursor: number;
-let refCursor: number;
-let pending: boolean;
-let flight: Promise<void>;
+let hooks: ReturnType<typeof mockComponentHooks>;
 function render() {
-  cursor = 0;
-  refCursor = 0;
-  return DeleteTeamDialog({ teamId: "team" });
+  return hooks.render(() => DeleteTeamDialog({ teamId: "team" }));
 }
 interface ControlProps {
   children?: React.ReactNode;
@@ -69,39 +57,11 @@ function find(predicate: (props: ControlProps) => boolean) {
 }
 async function open() {
   find((props) => !!props.onOpenChange).onOpenChange?.(true);
-  await flight;
+  await hooks.transition;
 }
 beforeEach(() => {
   jest.clearAllMocks();
-  state = [];
-  refs = [];
-  pending = false;
-  jest.mocked(useState).mockImplementation((initial?: unknown) => {
-    const index = cursor++;
-    if (index >= state.length) state.push(initial);
-    return [
-      state[index],
-      (value: unknown) => {
-        state[index] = value;
-      },
-    ];
-  });
-  jest.mocked(useRef).mockImplementation((initial: unknown) => {
-    const index = refCursor++;
-    if (index >= refs.length) refs.push({ current: initial });
-    return refs[index];
-  });
-  jest.mocked(useTransition).mockImplementation(() => [
-    pending,
-    (callback) => {
-      pending = true;
-      flight = Promise.resolve(callback())
-        .then(() => undefined)
-        .finally(() => {
-          pending = false;
-        });
-    },
-  ]);
+  hooks = mockComponentHooks();
   jest
     .mocked(useRouter)
     .mockReturnValue({ push, refresh: jest.fn() } as unknown as ReturnType<
@@ -128,7 +88,7 @@ it("renders a returned stale failure, retains the choice and name, and refreshes
     target: { value: "Product" },
   });
   find((props) => !!props.onSubmit).onSubmit?.({ preventDefault: jest.fn() });
-  await flight;
+  await hooks.transition;
   expect(
     find(
       (props) =>
@@ -143,7 +103,7 @@ it("renders a returned stale failure, retains the choice and name, and refreshes
   expect(previewTeamDeletionAction).toHaveBeenCalledTimes(1);
   expect(push).not.toHaveBeenCalled();
   find((props) => props.children === "Refresh preview").onClick?.();
-  await flight;
+  await hooks.transition;
   expect(previewTeamDeletionAction).toHaveBeenCalledTimes(2);
   expect(find((props) => props.id === "delete-team-confirmation").value).toBe(
     "Product"

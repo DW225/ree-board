@@ -57,6 +57,9 @@ export default function BoardList({
     : sortedBoardsSignal.value;
 
   const viewMode = boardViewModeSignal.value;
+  const emptyMessage = canCreate
+    ? "No boards yet. Create one to get started."
+    : "No boards yet.";
 
   return (
     <div className="flex flex-col gap-3">
@@ -77,9 +80,7 @@ export default function BoardList({
         <p className="block py-6 text-center text-sm text-[#64748B]">
           {!teamId && boardsSignal.value.length > 0
             ? "No boards match your filters."
-            : canCreate
-              ? "No boards yet. Create one to get started."
-              : "No boards yet."}
+            : emptyMessage}
         </p>
       )}
 

@@ -52,9 +52,28 @@ it("keeps team boards independent of dashboard filters and preserves those choic
   expect(renderToStaticMarkup(<BoardList teamId="team" />)).toContain(
     "Team retro"
   );
-  expect(renderToStaticMarkup(<BoardList />)).not.toContain("Team retro");
+  const dashboard = renderToStaticMarkup(<BoardList />);
+  expect(dashboard).not.toContain("Team retro");
+  expect(dashboard).toContain("No boards match your filters.");
   expect(boardFilterSignal.value).toBe("Unrelated search");
   expect(boardVisibilityFilterSignal.value).toBe("private");
   expect(boardDateFilterSignal.value).toBe("thisWeek");
   expect(boardStatusFilterSignal.value).toEqual([BoardState.archived]);
 });
+
+it.each([true, false])(
+  "shows the empty-team message for canCreate=%s",
+  (canCreate) => {
+    const html = renderToStaticMarkup(
+      <BoardList teamId="team" canCreate={canCreate} />
+    );
+    if (canCreate) {
+      expect(html).toContain("No boards yet. Create one to get started.");
+      expect(html).toContain("Create new board");
+    } else {
+      expect(html).toContain("No boards yet.");
+      expect(html).not.toContain("Create new board");
+      expect(html).not.toContain("Create one to get started.");
+    }
+  }
+);

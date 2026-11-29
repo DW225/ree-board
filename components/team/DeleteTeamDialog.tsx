@@ -123,6 +123,13 @@ export default function DeleteTeamDialog({
   const archived =
     preview?.boards.filter((board) => board.state === BoardState.archived)
       .length ?? 0;
+  let deleteLabel = "Delete team";
+  if (boardCount > 0) {
+    deleteLabel =
+      mode === "delete"
+        ? "Delete team and boards"
+        : "Delete team and keep boards";
+  }
   return (
     <Dialog
       open={open}
@@ -320,11 +327,7 @@ export default function DeleteTeamDialog({
                 className="bg-red-700 text-white hover:bg-red-800"
                 disabled={pending || (boardCount > 0 && !mode)}
               >
-                {boardCount === 0
-                  ? "Delete team"
-                  : mode === "delete"
-                    ? "Delete team and boards"
-                    : "Delete team and keep boards"}
+                {deleteLabel}
               </Button>
             </div>
           </form>
