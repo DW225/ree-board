@@ -47,6 +47,7 @@ export default function BoardTeamSelect({
   const teamTrigger = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const loadStatus = useRef<HTMLOutputElement>(null);
+  const creationFocus = useRef<"team" | "create" | null>(null);
   const [teams, setTeams] = useState<Pick<Team, "id" | "name">[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -80,6 +81,17 @@ export default function BoardTeamSelect({
     }
   }, [loadError, teams]);
 
+  useEffect(() => {
+    if (creating || disabled || saving || !creationFocus.current) return;
+    const button =
+      creationFocus.current === "team"
+        ? teamTrigger.current
+        : createButton.current;
+    if (!button || button.disabled) return;
+    button.focus();
+    creationFocus.current = null;
+  }, [creating, disabled, saving]);
+
   const saveTeam = async () => {
     if (saving || disabled) return;
     const parsed = TeamNameSchema.safeParse(name);
@@ -97,10 +109,10 @@ export default function BoardTeamSelect({
         { id: team.id, name: parsed.data },
       ]);
       onChange(team.id);
+      creationFocus.current = "team";
       setCreating(false);
       setName("");
       toast.success("Team created successfully");
-      requestAnimationFrame(() => teamTrigger.current?.focus());
     } catch (error) {
       setCreateError(
         error instanceof TeamFeedbackError
@@ -240,10 +252,10 @@ export default function BoardTeamSelect({
                   variant="outline"
                   disabled={disabled || saving}
                   onClick={() => {
+                    creationFocus.current = "create";
                     setCreating(false);
                     setName("");
                     setCreateError("");
-                    requestAnimationFrame(() => createButton.current?.focus());
                   }}
                 >
                   Cancel team creation

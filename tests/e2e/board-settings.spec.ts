@@ -341,6 +341,9 @@ test("creates a team from an empty selector without losing the board draft", asy
   await dialog.getByRole("button", { name: "Save team", exact: true }).click();
   await expect(
     dialog.getByRole("combobox", { name: "Team", exact: true })
+  ).toBeFocused();
+  await expect(
+    dialog.getByRole("combobox", { name: "Team", exact: true })
   ).toContainText("New team");
   await expect(dialog.getByLabel("Board Name")).toHaveValue("Keep this draft");
   await dialog
