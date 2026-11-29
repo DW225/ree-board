@@ -1,4 +1,5 @@
 "use client";
+import type { Board } from "@/lib/types/board";
 
 import { localMessageSchema } from "@/lib/realtime/localMessage";
 import type { LocalMessage } from "@/lib/realtime/localMessage";
@@ -11,7 +12,7 @@ import {
 } from "@/lib/signal/postSignals";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useVotedPosts } from "./PostProvider";
+import { useVotedPosts, useBoardAccessContext } from "./PostProvider";
 import type { BoardInitialData } from "./PostProvider";
 
 const boardSignals = [postsSignal, tasksSignal, votesSignal, membersSignal];
@@ -26,13 +27,14 @@ export function LocalPostChannel({
   onMessage,
   initials,
 }: {
-  readonly boardId: string;
+  readonly boardId: Board["id"];
   readonly initials: BoardInitialData;
   readonly onMessage: (message: LocalMessage) => void;
 }) {
   const [status, setStatus] = useState("Connecting");
   const router = useRouter();
   const { resetVotedPosts } = useVotedPosts();
+  const { refresh: refreshAccess } = useBoardAccessContext();
   const connected = useRef(false);
   const snapshot = useRef<{
     values: SignalSnapshot[];
@@ -70,20 +72,25 @@ export function LocalPostChannel({
     setStatus("Connected");
   }, [initials, refresh, resetVotedPosts]);
   useEffect(() => {
+    let active = true;
     const stream = new EventSource(
       `/api/e2e/realtime/${encodeURIComponent(boardId)}`
     );
     // Re-read committed state on every connection; the local relay has no replay.
     stream.addEventListener("ready", () => {
+      if (!active) return;
       connected.current = true;
+      void refreshAccess();
       refresh();
     });
     stream.onerror = () => {
+      if (!active) return;
       connected.current = false;
       if (snapshot.current) snapshot.current.invalidated = true;
       setStatus("Reconnecting");
     };
     stream.onmessage = (event) => {
+      if (!active) return;
       try {
         const message = localMessageSchema.safeParse(JSON.parse(event.data));
         if (message.success) onMessage(message.data);
@@ -92,11 +99,12 @@ export function LocalPostChannel({
       }
     };
     return () => {
+      active = false;
       connected.current = false;
       snapshot.current = null;
       stream.close();
     };
-  }, [boardId, onMessage, refresh]);
+  }, [boardId, onMessage, refresh, refreshAccess]);
   return (
     <output className="sr-only" data-testid="local-realtime-status">
       {status}

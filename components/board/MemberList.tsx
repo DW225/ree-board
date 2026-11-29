@@ -5,11 +5,14 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectGroup,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 import { Role, roleDisplayName } from "@/lib/constants/role";
 import { membersSignal } from "@/lib/signal/memberSignals";
+import type { User } from "@/lib/types/user";
+import type { Member } from "@/lib/types/member";
 import type { MemberSignal } from "@/lib/types/member";
 import { cn } from "@/lib/utils";
 import { useSignals } from "@preact/signals-react/runtime";
@@ -20,10 +23,10 @@ interface MemberListProps {
   searchTerm: string;
   handleRemoveMember?: (member: MemberSignal) => void;
   handleRoleChange?: (member: MemberSignal, role: Role) => void;
-  updatingMemberId?: string | null;
+  updatingMemberId?: Member["id"] | null;
   onAssign?: (member: MemberSignal) => void;
   className?: string;
-  selectedUserId?: string | null;
+  selectedUserId?: User["id"] | null;
   onSelect?: (member: MemberSignal) => void;
 }
 
@@ -53,10 +56,7 @@ export default function MemberList({
 
   const term = searchTerm.toLowerCase();
   const members = membersSignal.value.filter(
-    (member) =>
-      !term ||
-      member.username.toLowerCase().includes(term) ||
-      member.email.toLowerCase().includes(term)
+    (member) => !term || member.username.toLowerCase().includes(term)
   );
   const canRemove = !viewOnly && handleRemoveMember !== undefined;
   const isSelectionMode = onSelect !== undefined;
@@ -76,7 +76,7 @@ export default function MemberList({
       <div className="rounded-lg border border-[#E2E8F0] overflow-hidden">
         {members.map((member, index) => {
           const isLast = index === members.length - 1;
-          const isOwner = member.role === Role.owner;
+          const isOwner = member.directRole === Role.owner;
           const isSelected = selectedUserId === member.userId;
 
           const rowContent = (
@@ -88,37 +88,62 @@ export default function MemberList({
                     {member.username}
                   </p>
                   <p className="text-xs text-[#64748B] truncate">
-                    {member.email}
+                    {[
+                      member.teamName ? `Via ${member.teamName}` : null,
+                      member.id !== null ? "Direct board access" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {!isSelectionMode && !viewOnly && handleRoleChange ? (
+                {!isSelectionMode &&
+                !viewOnly &&
+                handleRoleChange &&
+                member.id !== null ? (
                   <div className="flex flex-col gap-1">
                     <Select
-                      value={String(member.role)}
+                      value={String(member.directRole)}
                       onValueChange={(value) =>
                         handleRoleChange(member, Number(value) as Role)
                       }
                       disabled={!!updatingMemberId}
                     >
                       <SelectTrigger
-                        aria-label={`Role for ${member.username}`}
+                        aria-label={`${member.teamRole ? "Direct role" : "Role"} for ${member.username}`}
                         className="w-[110px] h-8 text-xs"
                       >
                         <SelectValue>
-                          {roleDisplayName[member.role]}
+                          {roleDisplayName[member.directRole ?? member.role]}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
-                        {[Role.owner, Role.member, Role.guest].map((role) => (
-                          <SelectItem key={role} value={String(role)}>
-                            {roleDisplayName[role]}
-                          </SelectItem>
-                        ))}
+                        <SelectGroup>
+                          {[Role.owner, Role.member, Role.guest].map((role) => (
+                            <SelectItem
+                              key={role}
+                              value={String(role)}
+                              disabled={
+                                member.teamRole !== null &&
+                                role >
+                                  (member.teamRole === "owner"
+                                    ? Role.owner
+                                    : Role.member)
+                              }
+                            >
+                              {roleDisplayName[role]}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
                       </SelectContent>
                     </Select>
+                    {member.teamRole !== null && (
+                      <span className="text-xs text-[#64748B]">
+                        Effective role: {roleDisplayName[member.role]}
+                      </span>
+                    )}
                     {updatingMemberId === member.id && (
                       <output className="text-xs text-[#64748B]">
                         Saving role...
@@ -136,19 +161,22 @@ export default function MemberList({
                   </span>
                 )}
 
-                {!isSelectionMode && canRemove && !isOwner && (
-                  <button
-                    type="button"
-                    disabled={!!updatingMemberId}
-                    onClick={() => {
-                      handleRemoveMember(member);
-                    }}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#E2E8F0] bg-white text-xs font-medium text-[#EF4444] hover:bg-red-50 transition-colors"
-                  >
-                    <UserMinus className="size-3.5" />
-                    Remove
-                  </button>
-                )}
+                {!isSelectionMode &&
+                  canRemove &&
+                  member.id !== null &&
+                  !isOwner && (
+                    <button
+                      type="button"
+                      disabled={!!updatingMemberId}
+                      onClick={() => {
+                        handleRemoveMember(member);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#E2E8F0] bg-white text-xs font-medium text-[#EF4444] hover:bg-red-50 transition-colors"
+                    >
+                      <UserMinus className="size-3.5" />
+                      Remove
+                    </button>
+                  )}
 
                 {!isSelectionMode && !viewOnly && onAssign && (
                   <button
@@ -168,7 +196,7 @@ export default function MemberList({
           );
 
           return (
-            <div key={member.id}>
+            <div key={member.userId}>
               {isSelectionMode ? (
                 <button
                   type="button"

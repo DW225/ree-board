@@ -1,7 +1,9 @@
 import MergePostDialog from "@/components/board/MergePostDialog";
 import AnonymousModeProvider from "@/components/board/AnonymousModeProvider";
 import BoardColumn from "@/components/board/BoardColumn";
-import PostProvider from "@/components/board/PostProvider";
+import PostProvider, {
+  BoardAccessContext,
+} from "@/components/board/PostProvider";
 import ImportMembersComponent from "@/components/board/ImportMembersComponent";
 import MemberList from "@/components/board/MemberList";
 import MemberManageModalComponent from "@/components/board/MemberManageModalComponent";
@@ -50,6 +52,7 @@ import { Role } from "@/lib/constants/role";
 import type { EnrichedPost } from "@/lib/signal/postSignals";
 import { initializePostSignals } from "@/lib/signal/postSignals";
 import { initializeMemberSignals } from "@/lib/signal/memberSignals";
+import type { MemberSignal } from "@/lib/types/member";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -82,13 +85,17 @@ const posts = params.has("empty")
     ];
 initializePostSignals(posts, []);
 const initials = {
+  role: Role.owner,
   posts,
   members: [
     {
       id: "mock-membership",
       userId: "mock-member",
       username: "Test Member",
-      email: "test@example.invalid",
+      directRole: Role.owner,
+      teamRole: null,
+      teamId: null,
+      teamName: null,
       role: Role.owner,
     },
   ],
@@ -216,16 +223,29 @@ if (params.get("review") === "merge") {
     </>
   );
 } else if (params.get("review") === "member-roles") {
-  initializeMemberSignals([
-    ...initials.members,
-    {
-      id: "alex-membership",
-      userId: "alex",
-      username: "Alex",
-      email: "alex@example.invalid",
-      role: Role.member,
-    },
-  ]);
+  const member: MemberSignal = {
+    id: "alex-membership",
+    userId: "alex",
+    username: "Alex",
+    directRole: Role.member,
+    teamRole: params.has("access-refresh") ? "member" : null,
+    teamId: params.has("access-refresh") ? "team" : null,
+    teamName: params.has("access-refresh") ? "Product" : null,
+    role: Role.member,
+  };
+  const roster = [...initials.members, member];
+  initializeMemberSignals(roster);
+  if (params.has("access-refresh")) {
+    window.addEventListener("e2e-roster-unchanged", () =>
+      initializeMemberSignals([...roster])
+    );
+    window.addEventListener("e2e-roster-inherited", () =>
+      initializeMemberSignals([
+        ...initials.members,
+        { ...member, id: null, directRole: null },
+      ])
+    );
+  }
   fixture = (
     <AppRouterContext.Provider
       value={{
@@ -261,12 +281,17 @@ if (params.get("review") === "board-settings") {
     },
   ];
   boardViewModeSignal.value = params.get("view") === "list" ? "list" : "grid";
+  if (params.has("current-team")) {
+    initialBoards[0].visibility = "team";
+    initialBoards[0].teamId = "current-team";
+  }
   if (params.has("filters")) {
     initialBoards.push({
       ...initialBoards[0],
       id: "board-settings-test02",
       title: "Team board",
       visibility: "team",
+      teamId: "owned-team",
     });
   }
   fixture = (
@@ -294,4 +319,28 @@ if (params.get("review") === "loading") {
   boardViewModeSignal.value = params.get("view") === "list" ? "list" : "grid";
   fixture = <LoadingFixture params={params} />;
 }
-createRoot(document.getElementById("root")!).render(fixture);
+createRoot(document.getElementById("root")!).render(
+  <AppRouterContext.Provider
+    value={{
+      bfcacheId: "fixture",
+      back() {},
+      forward() {},
+      refresh() {},
+      push() {},
+      replace() {},
+      prefetch() {},
+    }}
+  >
+    <BoardAccessContext.Provider
+      value={{
+        role: Role.owner,
+        refresh: async () => {},
+        refreshAfterMutation: async () => {},
+        hasAccess: true,
+        revision: 0,
+      }}
+    >
+      {fixture}
+    </BoardAccessContext.Provider>
+  </AppRouterContext.Provider>
+);

@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { membersSignal } from "@/lib/signal/memberSignals";
 import type { MemberSignal } from "@/lib/types/member";
+import type { User } from "@/lib/types/user";
 import { Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { useRef, useState } from "react";
@@ -16,7 +17,7 @@ import { useRef, useState } from "react";
 interface AssignTaskDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  currentAssigneeId?: string | null;
+  currentAssigneeId?: User["id"] | null;
   onAssign: (member: MemberSignal) => Promise<void>;
 }
 

@@ -62,7 +62,11 @@ export async function actionWithAuth<T>(
  */
 export async function rbacWithAuth<T>(
   boardId: Board["id"],
-  action: (userId: User["id"], role: Role) => Promise<T>,
+  action: (
+    userId: User["id"],
+    role: Role,
+    session: VerifiedSession
+  ) => Promise<T>,
   minRole: Role = Role.member // Default: members and owners (no guests)
 ): Promise<T> {
   // Verify session using centralized DAL
@@ -72,7 +76,12 @@ export async function rbacWithAuth<T>(
   logger.debug("RBAC check started", { userId, boardId, minRole });
 
   // Check if user is a member of the board
-  const userRole = await checkMemberRole(userId, boardId);
+  const userRole = await checkMemberRole(
+    userId,
+    boardId,
+    undefined,
+    session.isGuest
+  );
 
   if (userRole === null) {
     throw new NotBoardMemberError(userId, boardId);
@@ -88,7 +97,7 @@ export async function rbacWithAuth<T>(
 
   logger.debug("RBAC check passed", { userId, boardId, userRole, minRole });
 
-  return await action(userId, userRole);
+  return await action(userId, userRole, session);
 }
 
 /**

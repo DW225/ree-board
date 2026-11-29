@@ -78,6 +78,13 @@
       "when": 1795832297512,
       "tag": "0010_oval_supernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1795840586591,
+      "tag": "0011_omniscient_multiple_man",
+      "breakpoints": true
     }
   ]
 }

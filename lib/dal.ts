@@ -1,9 +1,9 @@
-import { cache } from 'react'
-import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/utils/supabase/server'
-import { getUserBySupabaseId, createUser } from '@/lib/db/user'
-import type { VerifiedSession } from '@/lib/types/session'
-import { nanoid } from 'nanoid'
+import { cache } from "react";
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/utils/supabase/server";
+import { getUserBySupabaseId, createUser } from "@/lib/db/user";
+import type { VerifiedSession } from "@/lib/types/session";
+import { nanoid } from "nanoid";
 
 /**
  * Data Access Layer - Centralized authentication verification
@@ -20,40 +20,45 @@ import { nanoid } from 'nanoid'
  * @returns VerifiedSession with user information
  */
 export const verifySession = cache(async (): Promise<VerifiedSession> => {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
   if (!user) {
-    redirect('/')
+    redirect("/");
   }
 
   // Look up internal user by Supabase ID
-  let internalUser = await getUserBySupabaseId(user.id)
+  let internalUser = await getUserBySupabaseId(user.id);
 
   // If user authenticated via Supabase but doesn't exist in our DB, create them
   // This replaces the Kinde webhook user.created functionality
   if (!internalUser) {
     // Don't auto-create for anonymous users (they have their own flow)
     if (user.is_anonymous) {
-      redirect('/')
+      redirect("/");
     }
 
     // Auto-create user record (similar to Kinde webhook)
-    const userId = nanoid()
+    const userId = nanoid();
     await createUser({
       id: userId,
       supabase_id: user.id,
-      name: user.user_metadata?.name ?? user.email?.split('@')[0] ?? `User_${userId}`,
+      name:
+        user.user_metadata?.name ??
+        user.email?.split("@")[0] ??
+        `User_${userId}`,
       email: user.email ?? `user_${user.id}@temp.com`,
       isGuest: false,
-    })
+    });
 
     // Fetch the newly created user
-    internalUser = await getUserBySupabaseId(user.id)
+    internalUser = await getUserBySupabaseId(user.id);
 
     if (!internalUser) {
       // If still not found, something went wrong
-      throw new Error('Failed to create user record')
+      throw new Error("Failed to create user record");
     }
   }
 
@@ -61,9 +66,9 @@ export const verifySession = cache(async (): Promise<VerifiedSession> => {
     isAuth: true,
     userId: internalUser.id,
     supabaseId: user.id,
-    isGuest: internalUser.isGuest ?? false,
-  }
-})
+    isGuest: Boolean(user.is_anonymous || internalUser.isGuest),
+  };
+});
 
 /**
  * Get the current user's Supabase session
@@ -76,12 +81,14 @@ export const verifySession = cache(async (): Promise<VerifiedSession> => {
  * @throws Redirects to sign-in if user is not authenticated
  */
 export const getCurrentUser = cache(async () => {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
   if (!user) {
-    redirect('/')
+    redirect("/");
   }
 
-  return user
-})
+  return user;
+});

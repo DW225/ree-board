@@ -35,11 +35,11 @@ const taskCreateSchema = taskTargetSchema.extend({
 
 export const authedCreateAction = async (action: NewTask) => {
   const data = taskCreateSchema.parse(action);
-  return rbacWithAuth(data.boardId, async (userId) => {
+  return rbacWithAuth(data.boardId, async (userId, _role, session) => {
     logger.logAction("authedCreateAction", { userId, boardId: data.boardId });
     const now = new Date();
     const task = { ...data, createdAt: now, updatedAt: now };
-    const result = await createTask(task);
+    const result = await createTask(task, undefined, session);
     if (!result.created) return [result.id, undefined];
     const published = await ablyClient(data.boardId).publish({
       name: EVENT_TYPE.ACTION.CREATE,
@@ -55,14 +55,19 @@ export const authedPostAssign = async (action: {
   boardId: Board["id"];
 }) => {
   const data = taskAssignmentSchema.parse(action);
-  return rbacWithAuth(data.boardId, async (userId) => {
+  return rbacWithAuth(data.boardId, async (userId, _role, session) => {
     logger.logAction("authedPostAssign", {
       userId,
       boardId: data.boardId,
       postId: data.postId,
     });
 
-    const result = await assignTask(data.postId, data.userId, data.boardId);
+    const result = await assignTask(
+      data.postId,
+      data.userId,
+      data.boardId,
+      session
+    );
     const published = await ablyClient(data.boardId).publish({
       name: EVENT_TYPE.ACTION.ASSIGN,
       extras: {
@@ -83,7 +88,7 @@ export const authedPostActionStateUpdate = async (action: {
   boardId: Board["id"];
 }) => {
   const data = taskStateSchema.parse(action);
-  return rbacWithAuth(data.boardId, async (userId) => {
+  return rbacWithAuth(data.boardId, async (userId, _role, session) => {
     logger.logAction("authedPostActionStateUpdate", {
       userId,
       boardId: data.boardId,
@@ -91,7 +96,12 @@ export const authedPostActionStateUpdate = async (action: {
       state: data.state,
     });
 
-    const result = await updateTaskState(data.postId, data.state, data.boardId);
+    const result = await updateTaskState(
+      data.postId,
+      data.state,
+      data.boardId,
+      session
+    );
     const published = await ablyClient(data.boardId).publish({
       name: EVENT_TYPE.ACTION.STATE_UPDATE,
       data: JSON.stringify(data),

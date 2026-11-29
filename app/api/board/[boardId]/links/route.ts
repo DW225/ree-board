@@ -37,7 +37,12 @@ async function checkBoardOwnership(boardId: string) {
     }
 
     // Check board membership and role
-    const role = await checkMemberRole(internalUser.id, boardId);
+    const role = await checkMemberRole(
+      internalUser.id,
+      boardId,
+      undefined,
+      Boolean(user.is_anonymous || internalUser.isGuest)
+    );
     if (role === null) {
       // Not a member. Note that role=0 is valid (owner)
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
@@ -50,7 +55,10 @@ async function checkBoardOwnership(boardId: string) {
       );
     }
 
-    return internalUser;
+    return {
+      ...internalUser,
+      sessionIsGuest: Boolean(user.is_anonymous || internalUser.isGuest),
+    };
   } catch (error) {
     console.error("Authentication error:", error);
     return NextResponse.json(
@@ -148,7 +156,8 @@ export async function POST(
       boardId,
       role,
       checkResult.id,
-      expirationHours // 0 means never expires
+      expirationHours, // 0 means never expires
+      checkResult.sessionIsGuest
     );
 
     return NextResponse.json({
@@ -206,7 +215,7 @@ export async function DELETE(
 
     const { linkId } = bodyResult.data;
 
-    await revokeMagicLink(linkId, boardId);
+    await revokeMagicLink(linkId, boardId, user.id, user.sessionIsGuest);
 
     return NextResponse.json({
       success: true,

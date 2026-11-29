@@ -1,8 +1,11 @@
+import * as schema from "@/db/schema";
+import { pushSQLiteSchema } from "drizzle-kit/api";
 /// <reference types="jest" />
 import type * as TestDatabase from "@/tests/helpers/database";
 import { Role } from "@/lib/constants/role";
 import { db } from "./client";
 import { bulkAddMembers, checkMemberRole } from "./member";
+import { explainQuery } from "@/tests/helpers/query-plan";
 
 jest.mock("./client", () =>
   jest
@@ -15,19 +18,21 @@ const client = db.$client;
 const state = async () =>
   (await client.execute("SELECT * FROM member ORDER BY id")).rows;
 beforeAll(async () => {
-  await client.executeMultiple(`
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE user (id TEXT PRIMARY KEY);
-    CREATE TABLE board (id TEXT PRIMARY KEY);
-    CREATE TABLE member (
-      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES user(id),
-      board_id TEXT NOT NULL REFERENCES board(id), role INTEGER NOT NULL,
-      created_at INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL DEFAULT 1,
-      UNIQUE(board_id,user_id)
-    );
-    INSERT INTO user VALUES ('user-one'), ('user-two'), ('user-new');
-    INSERT INTO board VALUES ('board-a'), ('board-b');
-  `);
+  const setup = await pushSQLiteSchema(schema, db);
+  await setup.apply();
+  await client.execute("PRAGMA foreign_keys = ON");
+  for (const id of ["user-one", "user-two", "user-new"]) {
+    await db.insert(schema.userTable).values({
+      id,
+      name: id,
+      email: id + "@example.invalid",
+      supabase_id: id,
+    });
+  }
+  await db.insert(schema.boardTable).values([
+    { id: "board-a", title: "Board A", state: 0 },
+    { id: "board-b", title: "Board B", state: 0 },
+  ]);
 });
 beforeEach(async () => {
   await client.executeMultiple(`
@@ -91,4 +96,26 @@ it("returns an empty list without inserting an empty batch", async () => {
   const before = await state();
   await expect(bulkAddMembers([])).resolves.toEqual([]);
   expect(await state()).toEqual(before);
+});
+
+it("limits the production role query to indexed user and board grants", async () => {
+  const plan = await explainQuery(client, () =>
+    checkMemberRole("user-one", "board-a")
+  );
+  expect(plan).not.toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/\bSCAN (?:member|team_member|board)(?: USING|$)/),
+    ])
+  );
+  expect(plan).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(
+        /SEARCH member USING (?:COVERING )?INDEX .*\(board_id=\? AND user_id=\?\)/
+      ),
+      expect.stringMatching(/SEARCH board USING INDEX .*\(id=\?\)/),
+      expect.stringMatching(
+        /SEARCH team_member USING (?:COVERING )?INDEX .*\(team_id=\? AND user_id=\?\)/
+      ),
+    ])
+  );
 });

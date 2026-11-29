@@ -1,12 +1,9 @@
+import { fetchBoards } from "@/lib/db/board";
 import { validateLocalE2e } from "@/lib/config/localE2e";
 import { getUserBySupabaseId } from "@/lib/db/user";
 import { createClient } from "@/lib/utils/supabase/server";
 import Ably from "ably";
 import { NextResponse } from "next/server";
-import { memberTable } from "@/db/schema";
-import { db } from "@/lib/db/client";
-import { Role } from "@/lib/constants/role";
-import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 
 const boardIdSchema = z
@@ -49,18 +46,13 @@ export async function POST() {
       return NextResponse.json({ error: "User not found" }, { status: 401 });
     }
 
-    const memberships = await db
-      .select({ boardId: memberTable.boardId })
-      .from(memberTable)
-      .where(
-        and(
-          eq(memberTable.userId, internalUser.id),
-          inArray(memberTable.role, [Role.owner, Role.member, Role.guest])
-        )
-      );
+    const memberships = await fetchBoards(
+      internalUser.id,
+      Boolean(user.is_anonymous || internalUser.isGuest)
+    );
     const capability: Record<string, ["subscribe"]> = {};
     for (const membership of memberships) {
-      const boardId = boardIdSchema.safeParse(membership.boardId);
+      const boardId = boardIdSchema.safeParse(membership.id);
       if (boardId.success) capability[`board:${boardId.data}`] = ["subscribe"];
     }
     // Never omit capability: Ably would inherit all permissions from the API key.

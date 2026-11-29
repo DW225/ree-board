@@ -1,30 +1,88 @@
-import { boardTable, memberTable, userTable } from "@/db/schema";
+import {
+  boardTable,
+  memberTable,
+  teamMemberTable,
+  teamTable,
+  userTable,
+} from "@/db/schema";
 import { Role } from "@/lib/constants/role";
+import { TEAM_ROLES } from "@/lib/constants/team";
+import type { TeamRole } from "@/lib/constants/team";
 import type { Board } from "@/lib/types/board";
 import type { Transaction } from "@/lib/types/db";
-import type { NewMember } from "@/lib/types/member";
+import type { BoardMemberView, NewMember, Member } from "@/lib/types/member";
 import type { User } from "@/lib/types/user";
-import { and, count, eq, inArray, ne, notExists, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db, withDbRetry } from "./client";
+import type { SQLWrapper } from "drizzle-orm";
 
-export const addMember = async (newMember: NewMember) => {
-  await db.insert(memberTable).values({
-    id: newMember.id,
-    userId: newMember.userId,
-    boardId: newMember.boardId,
-    role: newMember.role,
-  });
+export const addMember = async (
+  newMember: NewMember,
+  actorId?: User["id"],
+  sessionIsGuest = false
+) => {
+  const insert = async (connection: typeof db | Transaction) => {
+    await connection.insert(memberTable).values({
+      id: newMember.id,
+      userId: newMember.userId,
+      boardId: newMember.boardId,
+      role: newMember.role,
+    });
+  };
+  return actorId
+    ? db.transaction(async (trx) => {
+        if (
+          (await checkMemberRole(
+            actorId,
+            newMember.boardId,
+            trx,
+            sessionIsGuest
+          )) !== Role.owner
+        )
+          throw new Error("Board owner access is required.");
+        await insert(trx);
+      })
+    : insert(db);
 };
 
 export const removeMember = async (
   userID: User["id"],
-  boardId: Board["id"]
+  boardId: Board["id"],
+  actorId: User["id"],
+  sessionIsGuest = false
 ) => {
-  await db
-    .delete(memberTable)
-    .where(
-      and(eq(memberTable.userId, userID), eq(memberTable.boardId, boardId))
-    );
+  return db.transaction(async (trx) => {
+    if (
+      (await checkMemberRole(actorId, boardId, trx, sessionIsGuest)) !==
+      Role.owner
+    )
+      throw new Error("Board owner access is required.");
+    const roster = await fetchEffectiveBoardMembers(boardId, trx);
+    if (
+      !roster.some(
+        (member) =>
+          member.teamRole === "owner" ||
+          (member.userId !== userID && member.role === Role.owner)
+      )
+    )
+      throw new Error("The board must have at least one owner.");
+    await trx
+      .delete(memberTable)
+      .where(
+        and(eq(memberTable.userId, userID), eq(memberTable.boardId, boardId))
+      );
+  });
 };
 
 /** Rechecks owner access and preserves the last owner in the write transaction. */
@@ -32,7 +90,8 @@ export const updateMemberRole = (
   userId: User["id"],
   boardId: Board["id"],
   role: Role,
-  authenticatedUserId: User["id"]
+  authenticatedUserId: User["id"],
+  sessionIsGuest = false
 ) =>
   db.transaction(async (trx) => {
     const members = await trx
@@ -40,19 +99,26 @@ export const updateMemberRole = (
       .from(memberTable)
       .where(eq(memberTable.boardId, boardId));
     if (
-      !members.some(
-        (entry) =>
-          entry.userId === authenticatedUserId && entry.role === Role.owner
-      )
+      (await checkMemberRole(
+        authenticatedUserId,
+        boardId,
+        trx,
+        sessionIsGuest
+      )) !== Role.owner
     ) {
       throw new Error("Board owner access is required.");
     }
     const member = members.find((entry) => entry.userId === userId);
     if (!member) throw new Error("Member not found");
+    const roster = await fetchEffectiveBoardMembers(boardId, trx);
     if (
       member.role === Role.owner &&
       role !== Role.owner &&
-      members.filter((entry) => entry.role === Role.owner).length === 1
+      !roster.some(
+        (entry) =>
+          entry.teamRole === "owner" ||
+          (entry.userId !== userId && entry.role === Role.owner)
+      )
     ) {
       return {
         ok: false as const,
@@ -111,28 +177,160 @@ export const fetchMembersByBoardID = async (
   );
 };
 
-const prepareCheckMemberRole = db
-  .select({
-    role: memberTable.role,
-  })
-  .from(memberTable)
-  .where(
-    and(
-      eq(memberTable.userId, sql.placeholder("userId")),
-      eq(memberTable.boardId, sql.placeholder("boardId"))
+export function effectiveBoardAccessQuery(
+  userId: SQLWrapper | undefined,
+  boardId?: SQLWrapper
+) {
+  const directGrants = db
+    .select({
+      userId: memberTable.userId,
+      boardId: memberTable.boardId,
+      role: sql<Role>`case when coalesce(${userTable.isGuest}, 0) != 0 then ${Role.guest} else ${memberTable.role} end`.as(
+        "role"
+      ),
+      directId: sql<Member["id"] | null>`${memberTable.id}`.as("direct_id"),
+      directRole: sql<Role | null>`${memberTable.role}`.as("direct_role"),
+      teamRole: sql<TeamRole | null>`null`.as("team_role"),
+    })
+    .from(memberTable)
+    .innerJoin(userTable, eq(userTable.id, memberTable.userId))
+    .where(
+      and(
+        inArray(memberTable.role, [Role.owner, Role.member, Role.guest]),
+        userId ? eq(memberTable.userId, userId) : undefined,
+        boardId ? eq(memberTable.boardId, boardId) : undefined
+      )
+    );
+
+  const teamGrants = db
+    .select({
+      userId: teamMemberTable.userId,
+      boardId: boardTable.id,
+      role: sql<Role>`case when ${teamMemberTable.role} = 'owner' then ${Role.owner} else ${Role.member} end`.as(
+        "role"
+      ),
+      directId: sql<Member["id"] | null>`null`.as("direct_id"),
+      directRole: sql<Role | null>`null`.as("direct_role"),
+      teamRole: sql<TeamRole | null>`${teamMemberTable.role}`.as("team_role"),
+    })
+    .from(teamMemberTable)
+    .innerJoin(teamTable, eq(teamTable.id, teamMemberTable.teamId))
+    .innerJoin(
+      boardTable,
+      and(
+        eq(boardTable.teamId, teamTable.id),
+        eq(boardTable.visibility, "team")
+      )
     )
-  )
-  .prepare();
+    .innerJoin(userTable, eq(userTable.id, teamMemberTable.userId))
+    .where(
+      and(
+        or(isNull(userTable.isGuest), eq(userTable.isGuest, false)),
+        inArray(teamMemberTable.role, TEAM_ROLES),
+        userId ? eq(teamMemberTable.userId, userId) : undefined,
+        boardId ? eq(boardTable.id, boardId) : undefined
+      )
+    );
+
+  const boardGrants = directGrants.unionAll(teamGrants).as("board_grants");
+
+  // Lower role numbers have stronger permissions; keep direct and inherited sources separate.
+  return db
+    .select({
+      userId: boardGrants.userId,
+      boardId: boardGrants.boardId,
+      role: sql<Role>`min(${boardGrants.role})`.as("role"),
+      directId: sql<Member["id"] | null>`max(${boardGrants.directId})`.as(
+        "direct_id"
+      ),
+      directRole: sql<Role | null>`max(${boardGrants.directRole})`.as(
+        "direct_role"
+      ),
+      teamRole: sql<TeamRole | null>`max(${boardGrants.teamRole})`.as(
+        "team_role"
+      ),
+    })
+    .from(boardGrants)
+    .groupBy(boardGrants.userId, boardGrants.boardId);
+}
+
+const effectiveBoardAccess = effectiveBoardAccessQuery(
+  sql.placeholder("userId"),
+  sql.placeholder("boardId")
+).as("effective_board_access");
+
+const memberRoleQuery = (connection: typeof db | Transaction) =>
+  connection
+    .select({
+      role: sql<Role>`case when ${sql.placeholder("sessionIsGuest")} then ${Role.guest} else ${effectiveBoardAccess.role} end`,
+    })
+    .from(effectiveBoardAccess)
+    .where(
+      and(
+        eq(effectiveBoardAccess.userId, sql.placeholder("userId")),
+        eq(effectiveBoardAccess.boardId, sql.placeholder("boardId")),
+        or(
+          sql`not ${sql.placeholder("sessionIsGuest")}`,
+          isNotNull(effectiveBoardAccess.directId)
+        )
+      )
+    );
+
+const prepareCheckMemberRole = memberRoleQuery(db).prepare();
 
 export const checkMemberRole = async (
   userID: User["id"],
-  boardId: Board["id"]
+  boardId: Board["id"],
+  trx?: Transaction,
+  sessionIsGuest = false
 ) => {
-  const member = await withDbRetry(() =>
-    prepareCheckMemberRole.execute({ userId: userID, boardId })
-  );
+  const params = {
+    userId: userID,
+    boardId,
+    sessionIsGuest: Number(sessionIsGuest),
+  };
+  const member = trx
+    ? await memberRoleQuery(trx).prepare().execute(params)
+    : await withDbRetry(() => prepareCheckMemberRole.execute(params));
   return member.length > 0 ? member[0].role : null;
 };
+
+const rosterAccess = effectiveBoardAccessQuery(
+  undefined,
+  sql.placeholder("boardId")
+).as("effective_board_access");
+
+const effectiveMembersQuery = (connection: typeof db | Transaction) =>
+  connection
+    .select({
+      id: rosterAccess.directId,
+      userId: userTable.id,
+      username: userTable.name,
+      email: userTable.email,
+      role: rosterAccess.role,
+      directRole: rosterAccess.directRole,
+      teamRole: rosterAccess.teamRole,
+      teamId: teamTable.id,
+      teamName: teamTable.name,
+    })
+    .from(rosterAccess)
+    .innerJoin(userTable, eq(userTable.id, rosterAccess.userId))
+    .innerJoin(boardTable, eq(boardTable.id, rosterAccess.boardId))
+    .leftJoin(
+      teamTable,
+      and(eq(teamTable.id, boardTable.teamId), isNotNull(rosterAccess.teamRole))
+    )
+    .where(eq(rosterAccess.boardId, sql.placeholder("boardId")));
+
+const prepareEffectiveBoardMembers = effectiveMembersQuery(db).prepare();
+
+export const fetchEffectiveBoardMembers = async (
+  boardId: Board["id"],
+  trx?: Transaction
+): Promise<BoardMemberView[]> =>
+  trx
+    ? effectiveMembersQuery(trx).prepare().execute({ boardId })
+    : withDbRetry(() => prepareEffectiveBoardMembers.execute({ boardId }));
 
 export const fetchMembersWithExclude = async (
   boardIds: Board["id"][],
@@ -140,11 +338,10 @@ export const fetchMembersWithExclude = async (
 ) => {
   if (boardIds.length === 0) return [];
 
-  const excludedMembers = db
-    .select({ userId: memberTable.userId })
-    .from(memberTable)
-    .where(eq(memberTable.boardId, excludeBoardId))
-    .as("excludedMembers");
+  const excludedMembers = effectiveBoardAccessQuery(
+    undefined,
+    sql`${excludeBoardId}`
+  ).as("excludedMembers");
 
   const whereConditions = and(
     inArray(memberTable.boardId, boardIds),

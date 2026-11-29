@@ -8,9 +8,37 @@ import type { User } from "@/lib/types/user";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "./client";
+import { checkMemberRole } from "./member";
+import { Role } from "@/lib/constants/role";
+import type { VerifiedSession } from "@/lib/types/session";
 
-export function createTask(action: NewTask, transaction?: Transaction) {
+async function checkTaskAccess(
+  trx: Transaction,
+  boardId: Board["id"],
+  assigneeId: User["id"] | null | undefined,
+  session?: VerifiedSession
+) {
+  if (session) {
+    const role = await checkMemberRole(
+      session.userId,
+      boardId,
+      trx,
+      session.isGuest
+    );
+    if (role === null || role === Role.guest)
+      throw new Error("Board member access is required.");
+  }
+  if (assigneeId && (await checkMemberRole(assigneeId, boardId, trx)) === null)
+    throw new Error("Assignee does not have board access");
+}
+
+export function createTask(
+  action: NewTask,
+  transaction?: Transaction,
+  session?: VerifiedSession
+) {
   const insert = async (trx: Transaction) => {
+    await checkTaskAccess(trx, action.boardId, action.userId, session);
     const [post] = await trx
       .select({ id: postTable.id })
       .from(postTable)
@@ -62,11 +90,12 @@ export async function fetchTasks(boardId: Board["id"]) {
 export async function assignTask(
   postId: Post["id"],
   userId: User["id"] | null,
-  boardId: Board["id"]
+  boardId: Board["id"],
+  session?: VerifiedSession
 ) {
   if (!postId) throw new Error("postId is required");
   try {
-    await updateTask(postId, boardId, { userId });
+    await updateTask(postId, boardId, { userId }, session);
   } catch (error) {
     console.error("Failed to assign action for post %s:", postId, error);
     throw error;
@@ -84,17 +113,20 @@ export async function assignTask(
 export async function updateTaskState(
   postId: Post["id"],
   newState: Task["state"],
-  boardId: Board["id"]
+  boardId: Board["id"],
+  session?: VerifiedSession
 ) {
-  await updateTask(postId, boardId, { state: newState });
+  await updateTask(postId, boardId, { state: newState }, session);
 }
 
 async function updateTask(
   postId: Post["id"],
   boardId: Board["id"],
-  changes: Partial<Pick<Task, "userId" | "state">>
+  changes: Partial<Pick<Task, "userId" | "state">>,
+  session?: VerifiedSession
 ) {
   await db.transaction(async (trx) => {
+    await checkTaskAccess(trx, boardId, changes.userId, session);
     const rows = await trx
       .update(taskTable)
       .set({ ...changes, updatedAt: new Date() })

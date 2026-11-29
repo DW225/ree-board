@@ -1,11 +1,30 @@
-import { memberTable, userTable } from "@/db/schema";
+import { teamMemberTable, teamTable, userTable } from "@/db/schema";
+import { TEAM_ROLES } from "@/lib/constants/team";
 import type { NewUser, User } from "@/lib/types/user";
-import { and, eq, exists, or, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "./client";
+import { effectiveBoardAccessQuery } from "./member";
 
 const viewer = alias(userTable, "profile_viewer");
-const viewerMember = alias(memberTable, "profile_viewer_member");
+const viewerTeamMember = alias(teamMemberTable, "profile_viewer_team_member");
+const targetAccess = effectiveBoardAccessQuery(sql.placeholder("userId")).as(
+  "profile_target_access"
+);
+const viewerAccess = effectiveBoardAccessQuery(
+  sql`(select ${userTable.id} from ${userTable} where ${userTable.supabase_id} = ${sql.placeholder("supabaseId")})`
+).as("profile_viewer_access");
 const publicProfileQuery = db
   .select({ name: userTable.name, email: userTable.email })
   .from(userTable)
@@ -17,18 +36,47 @@ const publicProfileQuery = db
         eq(userTable.id, viewer.id),
         exists(
           db
-            .select({ id: memberTable.id })
-            .from(memberTable)
+            .select({ boardId: targetAccess.boardId })
+            .from(targetAccess)
             .innerJoin(
-              viewerMember,
-              eq(memberTable.boardId, viewerMember.boardId)
+              viewerAccess,
+              eq(targetAccess.boardId, viewerAccess.boardId)
             )
             .where(
               and(
-                eq(memberTable.userId, userTable.id),
-                eq(viewerMember.userId, viewer.id)
+                eq(targetAccess.userId, userTable.id),
+                eq(viewerAccess.userId, viewer.id),
+                or(
+                  sql`not ${sql.placeholder("sessionIsGuest")}`,
+                  isNotNull(
+                    sql`${sql.identifier("profile_viewer_access")}.${sql.identifier("direct_id")}`
+                  )
+                )
               )
             )
+        ),
+        and(
+          sql`not ${sql.placeholder("sessionIsGuest")}`,
+          or(isNull(viewer.isGuest), eq(viewer.isGuest, false)),
+          or(isNull(userTable.isGuest), eq(userTable.isGuest, false)),
+          exists(
+            db
+              .select({ id: teamMemberTable.id })
+              .from(teamMemberTable)
+              .innerJoin(teamTable, eq(teamTable.id, teamMemberTable.teamId))
+              .innerJoin(
+                viewerTeamMember,
+                eq(viewerTeamMember.teamId, teamTable.id)
+              )
+              .where(
+                and(
+                  eq(teamMemberTable.userId, userTable.id),
+                  eq(viewerTeamMember.userId, viewer.id),
+                  inArray(teamMemberTable.role, TEAM_ROLES),
+                  inArray(viewerTeamMember.role, TEAM_ROLES)
+                )
+              )
+          )
         )
       )
     )
@@ -38,10 +86,15 @@ const publicProfileQuery = db
 
 // Email stays server-side and is used only to create the existing avatar URL.
 export async function getVisibleUserProfile(
-  userId: string,
-  supabaseId: string
+  userId: User["id"],
+  supabaseId: User["supabase_id"],
+  sessionIsGuest = false
 ) {
-  const [user] = await publicProfileQuery.execute({ userId, supabaseId });
+  const [user] = await publicProfileQuery.execute({
+    userId,
+    supabaseId,
+    sessionIsGuest: Number(sessionIsGuest),
+  });
   return user;
 }
 
@@ -63,11 +116,40 @@ export async function createUser(user: NewUser) {
  * @param userID - The local user ID to delete
  */
 export const deleteUser = async (userID: User["id"]) => {
-  const result = await db
-    .delete(userTable)
-    .where(eq(userTable.id, userID))
-    .returning({ deletedId: userTable.id });
-  return result.length > 0 ? result[0] : "No user deleted";
+  return db.transaction(async (trx) => {
+    const otherOwner = alias(teamMemberTable, "remaining_team_owner");
+    const [soleOwnership] = await trx
+      .select({ teamId: teamMemberTable.teamId })
+      .from(teamMemberTable)
+      .where(
+        and(
+          eq(teamMemberTable.userId, userID),
+          eq(teamMemberTable.role, "owner"),
+          notExists(
+            trx
+              .select({ id: otherOwner.id })
+              .from(otherOwner)
+              .innerJoin(userTable, eq(userTable.id, otherOwner.userId))
+              .where(
+                and(
+                  eq(otherOwner.teamId, teamMemberTable.teamId),
+                  ne(otherOwner.userId, userID),
+                  eq(otherOwner.role, "owner"),
+                  or(isNull(userTable.isGuest), eq(userTable.isGuest, false))
+                )
+              )
+          )
+        )
+      )
+      .limit(1);
+    if (soleOwnership)
+      throw new Error("The team must have at least one owner.");
+    const result = await trx
+      .delete(userTable)
+      .where(eq(userTable.id, userID))
+      .returning({ deletedId: userTable.id });
+    return result.length > 0 ? result[0] : "No user deleted";
+  });
 };
 
 export const findUserByEmail = async (email: User["email"]) => {

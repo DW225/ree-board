@@ -46,7 +46,11 @@ export async function GET(
     );
   }
 
-  const user = await getVisibleUserProfile(userID.data, authUser.id);
+  const user = await getVisibleUserProfile(
+    userID.data,
+    authUser.id,
+    Boolean(authUser.is_anonymous)
+  );
   if (!user) {
     return NextResponse.json(
       { message: "User not found" },

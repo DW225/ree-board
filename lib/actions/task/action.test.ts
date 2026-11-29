@@ -1,3 +1,5 @@
+import * as schema from "@/db/schema";
+import { pushSQLiteSchema } from "drizzle-kit/api";
 /// <reference types="jest" />
 import type * as TestDatabase from "@/tests/helpers/database";
 import { Role } from "@/lib/constants/role";
@@ -75,27 +77,26 @@ const operations = [
 ];
 
 beforeAll(async () => {
-  await client.executeMultiple(`
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE user (id TEXT PRIMARY KEY, name TEXT, email TEXT);
-    CREATE TABLE board (id TEXT PRIMARY KEY);
-    CREATE TABLE member (id TEXT PRIMARY KEY, user_id TEXT REFERENCES user(id),
-      board_id TEXT REFERENCES board(id), role INTEGER NOT NULL, updated_at INTEGER);
-    CREATE TABLE post (id TEXT PRIMARY KEY, board_id TEXT REFERENCES board(id),
-      user_id TEXT REFERENCES user(id), content TEXT NOT NULL DEFAULT 'text',
-      post_type INTEGER NOT NULL DEFAULT 0, vote_count INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL DEFAULT 1);
-    CREATE TABLE action (id TEXT PRIMARY KEY, post_id TEXT REFERENCES post(id),
-      board_id TEXT REFERENCES board(id), user_id TEXT REFERENCES user(id),
-      state INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
-      updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));
-    INSERT INTO user(id) VALUES ('actor'), ('assignee');
-    INSERT INTO board(id) VALUES ('board-a'), ('board-b');
-    INSERT INTO post(id, board_id) VALUES ('post-a', 'board-a'), ('post-b', 'board-b');
-  `);
+  const setup = await pushSQLiteSchema(schema, db);
+  await setup.apply();
+  await client.execute("PRAGMA foreign_keys = ON");
+  for (const id of ["actor", "assignee"]) {
+    await db.insert(schema.userTable).values({
+      id,
+      name: id,
+      email: id + "@example.invalid",
+      supabase_id: id,
+    });
+  }
+  await db.insert(schema.boardTable).values([
+    { id: "board-a", title: "Board A", state: 0 },
+    { id: "board-b", title: "Board B", state: 0 },
+  ]);
+  await db.insert(schema.postTable).values([
+    { id: "post-a", boardId: "board-a", content: "text", type: 0 },
+    { id: "post-b", boardId: "board-b", content: "text", type: 0 },
+  ]);
 });
-
 beforeEach(async () => {
   jest.clearAllMocks();
   initializePostSignals([], []);
@@ -111,7 +112,7 @@ beforeEach(async () => {
     DELETE FROM action;
     DELETE FROM post WHERE id NOT IN ('post-a', 'post-b');
     UPDATE post SET post_type = 0, user_id = 'actor';
-    INSERT INTO member(id, user_id, board_id, role) VALUES ('member-a', 'actor', 'board-a', 1);
+    INSERT INTO member(id, user_id, board_id, role) VALUES ('member-a', 'actor', 'board-a', 1), ('assignee-a', 'assignee', 'board-a', 1);
     INSERT INTO action(id, post_id, board_id) VALUES ('task-a', 'post-a', 'board-a'), ('task-b', 'post-b', 'board-b');
   `);
 });
@@ -201,15 +202,17 @@ describe.each(operations)("task $name", ({ run, column, value, event }) => {
     }
   );
 
-  it("allows an anonymous account with board member access", async () => {
+  it("rejects an anonymous account with a direct Member grant without writes or events", async () => {
     jest.mocked(verifySession).mockResolvedValue({
       isAuth: true,
       userId: "actor",
       supabaseId: "actor",
       isGuest: true,
     });
-    await run("post-a", "board-a");
-    expect((await state())[0][column]).toBe(value);
+    const before = await state();
+    await expect(run("post-a", "board-a")).rejects.toThrow();
+    expect(await state()).toEqual(before);
+    expect(mockPublish).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -502,4 +505,50 @@ it("does not duplicate or reset a task when an older client requests creation ag
   });
   expect(await state()).toEqual(before);
   expect(mockPublish).not.toHaveBeenCalled();
+});
+
+it("rejects an unrelated task assignee without a write or event", async () => {
+  await client.execute("DELETE FROM member WHERE user_id = 'assignee'");
+  const before = await state();
+  await expect(
+    authedPostAssign({
+      postId: "post-a",
+      boardId: "board-a",
+      userId: "assignee",
+    })
+  ).rejects.toThrow("Assignee does not have board access");
+  expect(await state()).toEqual(before);
+  expect(mockPublish).not.toHaveBeenCalled();
+});
+
+it("accepts an inherited assignee and retains historical assignments after access ends", async () => {
+  await client.executeMultiple(`INSERT INTO team (id, name) VALUES ('task-team', 'Product');
+    INSERT INTO team_member (id, team_id, user_id, role) VALUES ('task-assignee', 'task-team', 'assignee', 'member');
+    UPDATE board SET visibility = 'team', team_id = 'task-team' WHERE id = 'board-a';
+    DELETE FROM member WHERE user_id = 'assignee';`);
+  try {
+    await expect(
+      authedPostAssign({
+        postId: "post-a",
+        boardId: "board-a",
+        userId: "assignee",
+      })
+    ).resolves.toBeDefined();
+    await client.execute("DELETE FROM team_member WHERE id = 'task-assignee'");
+    await expect(
+      authedPostActionStateUpdate({
+        postId: "post-a",
+        boardId: "board-a",
+        state: TaskState.completed,
+      })
+    ).resolves.toBeDefined();
+    expect(
+      (await state()).find((task) => task.post_id === "post-a")
+    ).toMatchObject({ user_id: "assignee", state: TaskState.completed });
+  } finally {
+    await client.execute(
+      "UPDATE board SET visibility = 'private', team_id = NULL WHERE id = 'board-a'"
+    );
+    await client.execute("DELETE FROM team WHERE id = 'task-team'");
+  }
 });

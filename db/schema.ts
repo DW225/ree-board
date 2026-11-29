@@ -117,6 +117,10 @@ export const boardTable = sqliteTable(
   (table) => [
     index("board_state_index").on(table.state),
     index("board_team_id_index").on(table.teamId),
+    check(
+      "board_visibility_team_check",
+      sql`(${table.visibility} = 'private' AND ${table.teamId} IS NULL) OR (${table.visibility} = 'team' AND ${table.teamId} IS NOT NULL)`
+    ),
   ]
 );
 

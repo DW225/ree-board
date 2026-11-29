@@ -1,8 +1,11 @@
 import {
   BOARD_DESCRIPTION_MAX_LENGTH,
   BOARD_VISIBILITIES,
+  BoardState,
 } from "@/lib/constants/board";
 import { z } from "zod";
+import { TeamIdSchema } from "./validation/team";
+import type { Board } from "@/lib/types/board";
 
 /**
  * Shared validation schemas for the application
@@ -21,6 +24,26 @@ export const boardTitleSchema = z
   .trim();
 
 export const boardVisibilitySchema = z.enum(BOARD_VISIBILITIES);
+export const boardStateSchema = z.union([
+  z.literal(BoardState.active),
+  z.literal(BoardState.archived),
+]);
+const hasValidAssignment = (
+  input: Partial<Pick<Board, "visibility" | "teamId">>
+) =>
+  (input.visibility === undefined && input.teamId === undefined) ||
+  (input.visibility === "private" && input.teamId === null) ||
+  (input.visibility === "team" && typeof input.teamId === "string");
+
+export const boardAssignmentSchema = z
+  .object({
+    visibility: boardVisibilitySchema.default("private"),
+    teamId: TeamIdSchema.nullable().default(null),
+  })
+  .refine(
+    hasValidAssignment,
+    "Choose a team for Team access, or no team for Private access."
+  );
 
 export const boardDetailsSchema = z
   .object({
@@ -35,6 +58,7 @@ export const boardDetailsSchema = z
       .nullable()
       .transform((value) => value || null),
     visibility: boardVisibilitySchema,
+    teamId: TeamIdSchema.nullable(),
   })
   .partial()
   .refine(
@@ -42,6 +66,10 @@ export const boardDetailsSchema = z
     {
       message: "At least one board setting is required",
     }
+  )
+  .refine(
+    hasValidAssignment,
+    "Submit visibility and team ID together with a valid assignment."
   );
 
 // Email validation

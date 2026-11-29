@@ -1,6 +1,7 @@
+import type { Board } from "@/lib/types/board";
 import { Role } from "@/lib/constants/role";
 import { verifySession } from "@/lib/dal";
-import { fetchMembersByBoardID } from "@/lib/db/member";
+import { getBoardAccessAction } from "@/lib/actions/member/action";
 import { fetchPostsByBoardID } from "@/lib/db/post";
 import { fetchTasks } from "@/lib/db/task";
 import { fetchUserVotedPost } from "@/lib/db/vote";
@@ -61,7 +62,7 @@ const LinkButton = dynamic(
 );
 
 interface BoardContentWrapperProps {
-  boardId: string;
+  boardId: Board["id"];
 }
 
 /**
@@ -78,24 +79,22 @@ export default async function BoardContentWrapper({
   // Use userId directly from session
   const userID = session.userId;
 
-  const [posts, members, actions] = await Promise.all([
+  const access = await getBoardAccessAction(boardId);
+  if (!access) redirect("/board");
+  const [posts, actions] = await Promise.all([
     fetchPostsByBoardID(boardId),
-    fetchMembersByBoardID(boardId),
     fetchTasks(boardId),
   ]);
 
   const votedPosts = await fetchUserVotedPost(userID);
 
-  const role = members.find((m) => m.userId === userID)?.role;
-
-  if (role === undefined) {
-    redirect("/board");
-  }
+  const { role, members } = access;
 
   const viewOnly = role === Role.guest;
   const hasManagePermission = role === Role.owner;
 
   const initialData = {
+    role,
     posts,
     members,
     votedPosts,
@@ -105,7 +104,7 @@ export default async function BoardContentWrapper({
   return (
     <RTLProvider boardId={boardId}>
       <AnonymousModeProvider>
-        <PostProvider initials={initialData} boardId={boardId}>
+        <PostProvider key={boardId} initials={initialData} boardId={boardId}>
           <PostChannel
             boardId={boardId}
             userId={userID}

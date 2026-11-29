@@ -24,6 +24,7 @@ const stream = {
 jest.mock("next/navigation", () => ({ useRouter: () => mockRouter }));
 jest.mock("./PostProvider", () => ({
   useVotedPosts: () => ({ resetVotedPosts: mockResetVotes }),
+  useBoardAccessContext: () => ({ refresh: jest.fn() }),
 }));
 jest.mock("@/lib/signal/postSignals", () => {
   const signal = () => ({
@@ -54,6 +55,7 @@ jest.mock("react", () => ({
 }));
 
 const initials: BoardInitialData = {
+  role: 1,
   posts: [],
   actions: [],
   members: [],

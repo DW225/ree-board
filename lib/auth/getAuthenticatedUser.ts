@@ -68,7 +68,7 @@ export async function getAuthenticatedUser(): Promise<AuthResult> {
 
     return {
       userId: internalUser.id,
-      isGuest: internalUser.isGuest || false,
+      isGuest: Boolean(user.is_anonymous || internalUser.isGuest),
     };
   } catch (error) {
     console.error("Authentication failed:", {

@@ -1,4 +1,5 @@
 "use client";
+import type { Board } from "@/lib/types/board";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -18,13 +19,9 @@ import {
   updateMemberRoleAction,
 } from "@/lib/actions/member/action";
 import { Role } from "@/lib/constants/role";
-import {
-  addMember,
-  memberSignal,
-  removeMember,
-  updateMemberRole,
-} from "@/lib/signal/memberSignals";
-import type { MemberSignal } from "@/lib/types/member";
+import { memberSignal } from "@/lib/signal/memberSignals";
+import { useBoardAccessContext } from "./PostProvider";
+import type { Member, MemberSignal } from "@/lib/types/member";
 import { emailSchema } from "@/lib/utils/validation";
 import { useSignals } from "@preact/signals-react/runtime";
 import { Search, UserPlus } from "lucide-react";
@@ -32,11 +29,11 @@ import { nanoid } from "nanoid";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { ReactNode, SubmitEvent } from "react";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
 interface MemberManageProps {
-  boardId: string;
+  boardId: Board["id"];
   viewOnly: boolean;
   children: ReactNode;
 }
@@ -62,6 +59,7 @@ export default function MemberManageModalComponent({
 }: Readonly<MemberManageProps>) {
   useSignals();
   const router = useRouter();
+  const { refreshAfterMutation } = useBoardAccessContext();
 
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -72,10 +70,25 @@ export default function MemberManageModalComponent({
   );
   const [isInvitePending, startInviteTransition] = useTransition();
   const [isRemoving, setIsRemoving] = useState(false);
-  const [updatingMemberId, setUpdatingMemberId] = useState<string | null>(null);
+  const [updatingMemberId, setUpdatingMemberId] = useState<Member["id"] | null>(
+    null
+  );
   const roleUpdatePending = useRef(false);
+  const search = useRef<HTMLInputElement>(null);
+  const focusedControl = useRef<HTMLElement | null>(null);
 
-  const totalCount = memberSignal.value.length;
+  const members = memberSignal.value;
+  const totalCount = members.length;
+  useEffect(() => {
+    if (
+      !isOpen ||
+      memberToRemove ||
+      !focusedControl.current ||
+      focusedControl.current.isConnected
+    )
+      return;
+    search.current?.focus();
+  }, [members, isOpen, memberToRemove, viewOnly]);
 
   const handleInviteMember = (e: SubmitEvent) => {
     e.preventDefault();
@@ -96,14 +109,6 @@ export default function MemberManageModalComponent({
         }
 
         const memberId = nanoid();
-        const newMemberSignal: MemberSignal = {
-          id: memberId,
-          userId: user.id,
-          username: user.name,
-          email: inviteEmail,
-          role: Role.member,
-        };
-
         await addMemberToBoardAction({
           id: memberId,
           boardId,
@@ -111,7 +116,7 @@ export default function MemberManageModalComponent({
           userId: user.id,
         });
 
-        addMember(newMemberSignal);
+        await refreshAfterMutation();
         setInviteEmail("");
         toast.success("Member invited successfully.");
       } catch (error) {
@@ -126,7 +131,8 @@ export default function MemberManageModalComponent({
   };
 
   const handleRoleChange = async (member: MemberSignal, role: Role) => {
-    if (viewOnly || roleUpdatePending.current || member.role === role) return;
+    if (viewOnly || roleUpdatePending.current || member.directRole === role)
+      return;
     roleUpdatePending.current = true;
     setUpdatingMemberId(member.id);
     try {
@@ -135,7 +141,7 @@ export default function MemberManageModalComponent({
         toast.error(result.error);
         return;
       }
-      updateMemberRole(result.member.id, result.member.role);
+      await refreshAfterMutation();
       toast.success("Member role updated.");
       router.refresh();
     } catch (error) {
@@ -152,14 +158,13 @@ export default function MemberManageModalComponent({
 
     const removedMember = memberToRemove;
     setIsRemoving(true);
-    removeMember(removedMember.id); // optimistic removal
 
     try {
       await removeMemberFromBoardAction(removedMember.userId, boardId);
-      toast.success("Member removed.");
+      await refreshAfterMutation();
+      toast.success("Direct board access removed.");
       setMemberToRemove(null);
     } catch (error) {
-      addMember(removedMember); // rollback on failure
       toast.error("Error removing member. Please try again later.");
       console.error(error);
     } finally {
@@ -186,7 +191,13 @@ export default function MemberManageModalComponent({
         >
           {children}
         </DialogTrigger>
-        <DialogContent className="sm:max-w-md rounded-xl border-[#E2E8F0] p-0 gap-0 overflow-hidden flex flex-col max-h-[85vh]">
+        <DialogContent
+          className="sm:max-w-md rounded-xl border-[#E2E8F0] p-0 gap-0 overflow-hidden flex flex-col max-h-[85vh]"
+          onFocusCapture={(event) => {
+            if (event.target instanceof HTMLElement)
+              focusedControl.current = event.target;
+          }}
+        >
           <DialogDescription className="sr-only">
             Manage team members and their roles for this board.
           </DialogDescription>
@@ -208,6 +219,7 @@ export default function MemberManageModalComponent({
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-[#94A3B8] pointer-events-none" />
               <Input
+                ref={search}
                 type="text"
                 placeholder="Search Members"
                 value={searchTerm}
@@ -306,13 +318,21 @@ export default function MemberManageModalComponent({
       >
         <DialogContent className="sm:max-w-sm rounded-xl border-[#E2E8F0]">
           <DialogHeader>
-            <DialogTitle className="text-[#0F172A]">Remove Member</DialogTitle>
+            <DialogTitle className="text-[#0F172A]">
+              Remove Direct Access
+            </DialogTitle>
             <DialogDescription className="text-[#64748B]">
-              Are you sure you want to remove{" "}
+              Remove direct board access for{" "}
               <span className="font-medium text-[#0F172A]">
                 {memberToRemove?.username}
               </span>{" "}
-              from the board?
+              ?{" "}
+              {memberToRemove?.teamName && (
+                <>
+                  Team access via {memberToRemove.teamName} is managed
+                  separately.
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">
