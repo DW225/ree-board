@@ -34,9 +34,9 @@ function render() {
 }
 interface ControlProps {
   children?: React.ReactNode;
-  onOpenChange?: (value: boolean) => void;
+  onOpenChange?: (value: boolean) => void | Promise<void>;
   onChange?: (event: { target: { value: string } }) => void;
-  onClick?: () => void;
+  onClick?: () => void | Promise<void>;
   onSubmit?: (event: { preventDefault: () => void }) => void;
   value?: string;
   checked?: boolean;
@@ -56,8 +56,7 @@ function find(predicate: (props: ControlProps) => boolean) {
   return element.props;
 }
 async function open() {
-  find((props) => !!props.onOpenChange).onOpenChange?.(true);
-  await hooks.transition;
+  await find((props) => !!props.onOpenChange).onOpenChange?.(true);
 }
 beforeEach(() => {
   jest.clearAllMocks();
@@ -102,8 +101,7 @@ it("renders a returned stale failure, retains the choice and name, and refreshes
   ).toMatchObject({ value: "Product", "aria-invalid": false });
   expect(previewTeamDeletionAction).toHaveBeenCalledTimes(1);
   expect(push).not.toHaveBeenCalled();
-  find((props) => props.children === "Refresh preview").onClick?.();
-  await hooks.transition;
+  await find((props) => props.children === "Refresh preview").onClick?.();
   expect(previewTeamDeletionAction).toHaveBeenCalledTimes(2);
   expect(find((props) => props.id === "delete-team-confirmation").value).toBe(
     "Product"
@@ -122,6 +120,37 @@ it("renders a safe returned preview denial", async () => {
         props.children === "Team owner access is required."
     )
   ).toBeDefined();
+  expect(deleteTeamAction).not.toHaveBeenCalled();
+});
+it("clears an old name error on preview refresh and keeps the typed confirmation", async () => {
+  await open();
+  find((props) => props.value === "delete").onChange?.({
+    target: { value: "delete" },
+  });
+  find((props) => props.id === "delete-team-confirmation").onChange?.({
+    target: { value: "product" },
+  });
+  find((props) => !!props.onSubmit).onSubmit?.({ preventDefault: jest.fn() });
+  expect(
+    find((props) => props.id === "delete-team-confirmation")
+  ).toMatchObject({
+    value: "product",
+    "aria-invalid": true,
+  });
+  await find((props) => props.children === "Refresh preview").onClick?.();
+  expect(find((props) => props.id === "delete-team-name-error").children).toBe(
+    ""
+  );
+  expect(
+    find((props) => props.id === "delete-team-confirmation")
+  ).toMatchObject({
+    value: "product",
+    "aria-invalid": false,
+  });
+  find((props) => !!props.onSubmit).onSubmit?.({ preventDefault: jest.fn() });
+  expect(
+    find((props) => props.id === "delete-team-confirmation")["aria-invalid"]
+  ).toBe(true);
   expect(deleteTeamAction).not.toHaveBeenCalled();
 });
 it("keeps unexpected preview details private", async () => {

@@ -35,7 +35,9 @@ const HomeProvider: FC<HomeProviderProps> = ({
 
   const ready = initializedScope.value === teamId;
   const count = teamId
-    ? boardsSignal.value.length
+    ? boardsSignal.value.filter(
+        (board) => board.visibility === "team" && board.teamId === teamId
+      ).length
     : sortedBoardsSignal.value.length;
   const loadedMessage = `${count} ${count === 1 ? "board" : "boards"} loaded.`;
 
