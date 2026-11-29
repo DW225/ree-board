@@ -99,35 +99,51 @@ it("rejects memberships with missing teams or users", async () => {
   }
 });
 
-it("requires normalized invitation emails, unique team emails, and unique token hashes", async () => {
+it("stores multiple email-free reusable links with nullable expiry and unique hashes", async () => {
   const teamId = await createTeam();
   const otherTeamId = await createTeam();
-  const insert = (id: string, team: string, email: string, tokenHash: string) =>
+  const insert = (id: string, tokenHash: string, team = teamId) =>
     client.execute({
-      sql: "INSERT INTO team_invitation (id, team_id, email, token_hash, expires_at) VALUES (?, ?, ?, ?, 2000000000)",
-      args: [id, team, email, tokenHash],
+      sql: "INSERT INTO team_invitation (id, team_id, token_hash) VALUES (?, ?, ?)",
+      args: [id, team, tokenHash],
     });
-  await insert(teamId, teamId, "invite@example.invalid", "a".repeat(64));
+  await insert(teamId, "a".repeat(64));
+  await insert(`${teamId}-second`, "b".repeat(64));
+  const { rows } = await client.execute({
+    sql: "SELECT expires_at FROM team_invitation WHERE team_id = ?",
+    args: [teamId],
+  });
+  expect(rows).toEqual([{ expires_at: null }, { expires_at: null }]);
   await expect(
-    insert(`${teamId}-email`, teamId, "invite@example.invalid", "b".repeat(64))
+    insert(`${teamId}-duplicate`, "a".repeat(64), otherTeamId)
   ).rejects.toThrow(/UNIQUE/);
+  const plan = await client.execute({
+    sql: "EXPLAIN QUERY PLAN SELECT id FROM team_invitation WHERE team_id = ?",
+    args: [teamId],
+  });
+  expect(plan.rows).toEqual([
+    expect.objectContaining({
+      detail: expect.stringContaining(
+        "USING INDEX team_invitations_team_id_index"
+      ),
+    }),
+  ]);
+});
+
+it("rejects team links with missing teams or creators", async () => {
+  const teamId = await createTeam();
   await expect(
-    insert(
-      `${teamId}-hash`,
-      otherTeamId,
-      "other@example.invalid",
-      "a".repeat(64)
-    )
-  ).rejects.toThrow(/UNIQUE/);
+    client.execute({
+      sql: "INSERT INTO team_invitation (id, team_id, token_hash) VALUES (?, 'missing-team', ?)",
+      args: [`${teamId}-missing-team`, "missing-team-hash"],
+    })
+  ).rejects.toThrow(/FOREIGN KEY/);
   await expect(
-    insert(`${teamId}-case`, teamId, " Invite@Example.invalid ", "c".repeat(64))
-  ).rejects.toThrow(/CHECK/);
-  await insert(
-    otherTeamId,
-    otherTeamId,
-    "invite@example.invalid",
-    "d".repeat(64)
-  );
+    client.execute({
+      sql: "INSERT INTO team_invitation (id, team_id, token_hash, invited_by) VALUES (?, ?, ?, 'missing-user')",
+      args: [`${teamId}-missing-user`, teamId, "missing-user-hash"],
+    })
+  ).rejects.toThrow(/FOREIGN KEY/);
 });
 
 it("keeps team-less private and Team-label boards valid", async () => {
@@ -160,7 +176,7 @@ it("blocks deleting a team with boards and cascades memberships and invitations 
     args: [teamId, teamId],
   });
   await client.execute({
-    sql: "INSERT INTO team_invitation (id, team_id, email, token_hash, expires_at) VALUES (?, ?, 'delete@example.invalid', ?, 2000000000)",
+    sql: "INSERT INTO team_invitation (id, team_id, token_hash, expires_at) VALUES (?, ?, ?, 2000000000)",
     args: [teamId, teamId, "e".repeat(64)],
   });
   await expect(
@@ -223,7 +239,6 @@ it("loads team relations and retains invitations after deleting their inviter", 
   await db.insert(schema.teamInvitationTable).values({
     id: teamId,
     teamId,
-    email: "invited@example.invalid",
     tokenHash: "f".repeat(64),
     invitedBy: "departing-user",
     expiresAt: new Date("2030-01-01T00:00:00Z"),
