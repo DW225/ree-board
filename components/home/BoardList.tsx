@@ -8,6 +8,7 @@ import {
   sortedBoardsSignal,
 } from "@/lib/signal/boardSignals";
 import type { BoardWithRole } from "@/lib/types/board";
+import type { Team } from "@/lib/types/team";
 import { useSignals } from "@preact/signals-react/runtime";
 import { Plus } from "lucide-react";
 import BoardCard from "./BoardCard";
@@ -38,10 +39,22 @@ function NewBoardCard() {
   );
 }
 
-export default function BoardList() {
+interface BoardListProps {
+  teamId?: Team["id"];
+  canCreate?: boolean;
+}
+
+export default function BoardList({
+  teamId,
+  canCreate = true,
+}: Readonly<BoardListProps>) {
   useSignals();
 
-  const boards = sortedBoardsSignal.value;
+  const boards = teamId
+    ? boardsSignal.value.filter(
+        (board) => board.visibility === "team" && board.teamId === teamId
+      )
+    : sortedBoardsSignal.value;
 
   const viewMode = boardViewModeSignal.value;
 
@@ -50,7 +63,7 @@ export default function BoardList() {
       {/* Section header */}
       <div className="flex items-center justify-between">
         <span className="text-[11px] font-semibold tracking-[1.5px] text-[#94A3B8]">
-          YOUR BOARDS
+          {teamId ? "TEAM BOARDS" : "YOUR BOARDS"}
         </span>
         <span className="text-[13px] text-[#94A3B8]">
           {boards.length} {boards.length === 1 ? "board" : "boards"}
@@ -58,14 +71,16 @@ export default function BoardList() {
       </div>
 
       {/* New board action — always above the grid/list */}
-      <NewBoardCard />
+      {canCreate && <NewBoardCard />}
 
       {boards.length === 0 && (
-        <output className="block py-6 text-center text-sm text-[#64748B]">
-          {boardsSignal.value.length > 0
+        <p className="block py-6 text-center text-sm text-[#64748B]">
+          {!teamId && boardsSignal.value.length > 0
             ? "No boards match your filters."
-            : "No boards yet. Create one to get started."}
-        </output>
+            : canCreate
+              ? "No boards yet. Create one to get started."
+              : "No boards yet."}
+        </p>
       )}
 
       {/* Board items */}
