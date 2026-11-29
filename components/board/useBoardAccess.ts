@@ -25,6 +25,12 @@ export function useBoardAccess(boardId: Board["id"], initialRole: Role) {
     invalidated: boolean;
   } | null>(null);
 
+  const notifyOutage = useCallback(() => {
+    if (outage.current) return;
+    toast.error("Could not refresh board access. Please try again.");
+    outage.current = true;
+  }, []);
+
   const applySnapshot = useCallback(
     (snapshot: Awaited<ReturnType<typeof getBoardAccessAction>>) => {
       if (snapshot === null) {
@@ -79,9 +85,7 @@ export function useBoardAccess(boardId: Board["id"], initialRole: Role) {
           } catch {
             if (!isCurrentRequest()) return;
             if (request.invalidated) continue;
-            if (!outage.current)
-              toast.error("Could not refresh board access. Please try again.");
-            outage.current = true;
+            notifyOutage();
             return;
           }
         }
@@ -90,7 +94,7 @@ export function useBoardAccess(boardId: Board["id"], initialRole: Role) {
       }
     })();
     return request.promise;
-  }, [boardId, applySnapshot]);
+  }, [boardId, applySnapshot, notifyOutage]);
 
   const refreshAfterMutation = useCallback((): Promise<void> => {
     if (
