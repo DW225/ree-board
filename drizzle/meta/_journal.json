@@ -71,6 +71,13 @@
       "when": 1793669116927,
       "tag": "0009_salty_satana",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1795832297512,
+      "tag": "0010_oval_supernaut",
+      "breakpoints": true
     }
   ]
 }

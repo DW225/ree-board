@@ -76,23 +76,18 @@ export const teamInvitationTable = sqliteTable(
     teamId: text("team_id")
       .notNull()
       .references(() => teamTable.id, { onDelete: "cascade" }),
-    email: text("email").notNull(),
     tokenHash: text("token_hash").notNull().unique(),
     invitedBy: text("invited_by").references(() => userTable.id, {
       onDelete: "set null",
     }),
-    expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp" }),
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
       .default(sql`(strftime('%s', 'now'))`),
   },
   (table) => [
-    unique("team_invitations_team_email_unique").on(table.teamId, table.email),
+    index("team_invitations_team_id_index").on(table.teamId),
     index("team_invitations_invited_by_index").on(table.invitedBy),
-    check(
-      "team_invitations_email_normalized_check",
-      sql`${table.email} = lower(trim(${table.email}))`
-    ),
   ]
 );
 
@@ -105,7 +100,6 @@ export const boardTable = sqliteTable(
     visibility: text("visibility", { enum: BOARD_VISIBILITIES })
       .notNull()
       .default("private"),
-    // shortcut: require a team for Team boards when the forms support team selection.
     teamId: text("team_id").references(() => teamTable.id, {
       onDelete: "restrict",
     }),
