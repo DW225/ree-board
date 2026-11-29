@@ -198,6 +198,9 @@ export default function TeamInviteLinks({
       >
         {initialLinks.map((link) => {
           const expiry = getTimeUntilExpiration(link.expiresAt);
+          let expiryDescription = `Expires in ${expiry}`;
+          if (expiry === "never") expiryDescription = "Never expires";
+          if (expiry === "expired") expiryDescription = "Expired";
           return (
             <li key={link.id} className="flex flex-wrap items-center gap-3 p-4">
               <div className="min-w-0 flex-1 basis-52 space-y-1 break-words text-sm text-slate-600">
@@ -208,13 +211,7 @@ export default function TeamInviteLinks({
                     timeZone: "UTC",
                   })}
                 </p>
-                <p>
-                  {expiry === "never"
-                    ? "Never expires"
-                    : expiry === "expired"
-                      ? "Expired"
-                      : `Expires in ${expiry}`}
-                </p>
+                <p>{expiryDescription}</p>
               </div>
               <Button
                 variant="outline"

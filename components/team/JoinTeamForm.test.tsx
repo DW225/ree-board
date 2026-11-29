@@ -1,15 +1,10 @@
 import type * as React from "react";
-import {
-  Children,
-  isValidElement,
-  useRef,
-  useState,
-  useTransition,
-} from "react";
+import { Children, isValidElement } from "react";
 import type { TeamActionResult, TeamJoinResult } from "@/lib/types/team";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useRouter } from "next/navigation";
 import { joinTeamAction } from "@/lib/actions/team/link";
+import { mockComponentHooks } from "@/tests/helpers/component-hooks";
 import JoinTeamForm from "./JoinTeamForm";
 
 jest.mock("react", () => ({
@@ -36,19 +31,12 @@ jest.mock("@/components/guest/UpgradeAccountDialog", () => ({
 const token = "p".repeat(24);
 const preview = { teamId: "team", teamName: "Product" };
 const push = jest.fn();
-let state: unknown[];
-let cursor: number;
-let pending: boolean;
-let flight: Promise<void>;
-let refs: { current: unknown }[];
-let refCursor: number;
+let hooks: ReturnType<typeof mockComponentHooks>;
 function render(
   account: "signed-out" | "guest" | "ready" | "already-member" = "ready",
   invite = preview as typeof preview | null
 ) {
-  cursor = 0;
-  refCursor = 0;
-  return JoinTeamForm({ token, preview: invite, account });
+  return hooks.render(() => JoinTeamForm({ token, preview: invite, account }));
 }
 function click(tree: React.ReactNode, text: string): void {
   if (
@@ -63,35 +51,7 @@ function click(tree: React.ReactNode, text: string): void {
 }
 beforeEach(() => {
   jest.clearAllMocks();
-  state = [];
-  pending = false;
-  refs = [];
-  jest.mocked(useState).mockImplementation((initial?: unknown) => {
-    const index = cursor++;
-    if (index >= state.length) state.push(initial);
-    return [
-      state[index],
-      (value: unknown) => {
-        state[index] = value;
-      },
-    ];
-  });
-  jest.mocked(useRef).mockImplementation((initial: unknown) => {
-    const index = refCursor++;
-    if (index >= refs.length) refs.push({ current: initial });
-    return refs[index];
-  });
-  jest.mocked(useTransition).mockImplementation(() => [
-    pending,
-    (callback) => {
-      pending = true;
-      flight = Promise.resolve(callback())
-        .then(() => undefined)
-        .finally(() => {
-          pending = false;
-        });
-    },
-  ]);
+  hooks = mockComponentHooks();
   jest
     .mocked(useRouter)
     .mockReturnValue({ push } as unknown as ReturnType<typeof useRouter>);
@@ -100,28 +60,42 @@ beforeEach(() => {
     data: { teamId: "team", alreadyMember: false },
   });
 });
-it.each(["signed-out", "guest", "ready", "already-member"] as const)(
-  "renders %s without joining automatically",
-  (account) => {
+it.each([
+  [
+    "signed-out",
+    "Sign in or create an account",
+    "Sign in or create an account, then return here to join the team.",
+  ],
+  [
+    "guest",
+    "Upgrade account",
+    "Upgrade your temporary account, then return here to join the team.",
+  ],
+  ["ready", "Join team", "Join as a Member to access this team&#x27;s boards."],
+  [
+    "already-member",
+    "Open team",
+    "You are already a member of this team. Your role will stay the same.",
+  ],
+] as const)(
+  "renders the %s action and description without joining automatically",
+  (account, action, description) => {
     const markup = renderToStaticMarkup(render(account));
-    expect(markup).toContain(
-      account === "signed-out"
-        ? "Sign in or create an account"
-        : account === "guest"
-          ? "Upgrade account"
-          : account === "already-member"
-            ? "Open team"
-            : "Join team"
-    );
+    expect(markup).toContain(`>${action}<`);
+    expect(markup).toContain(description);
     expect(joinTeamAction).not.toHaveBeenCalled();
   }
 );
-it("shows an invalid link without exposing a Join button", () => {
-  const markup = renderToStaticMarkup(render("ready", null));
-  expect(markup).toContain("invalid or expired");
-  expect(markup).not.toContain(">Join team<");
-  expect(joinTeamAction).not.toHaveBeenCalled();
-});
+it.each(["signed-out", "guest", "ready", "already-member"] as const)(
+  "offers only a return to boards for an invalid invitation when %s",
+  (account) => {
+    const markup = renderToStaticMarkup(render(account, null));
+    expect(markup).toContain("invalid or expired");
+    expect(markup).toContain('href="/board"');
+    expect(markup).not.toContain("<button");
+    expect(joinTeamAction).not.toHaveBeenCalled();
+  }
+);
 it("joins only on submission, announces pending state, and prevents a repeated submission", async () => {
   let finish!: (value: TeamActionResult<TeamJoinResult>) => void;
   jest.mocked(joinTeamAction).mockReturnValueOnce(
@@ -135,7 +109,7 @@ it("joins only on submission, announces pending state, and prevents a repeated s
   expect(joinTeamAction).toHaveBeenCalledTimes(1);
   expect(renderToStaticMarkup(render())).toContain("Joining team...");
   finish({ success: true, data: { teamId: "team", alreadyMember: false } });
-  await flight;
+  await hooks.transition;
   expect(push).toHaveBeenCalledWith("/team/team");
 });
 it("keeps a failed join visible and permits retry after link revocation", async () => {
@@ -143,11 +117,11 @@ it("keeps a failed join visible and permits retry after link revocation", async 
     .mocked(joinTeamAction)
     .mockResolvedValueOnce({ success: false, error: "invalid_invitation" });
   click(render(), "Join team");
-  await flight;
+  await hooks.transition;
   expect(renderToStaticMarkup(render())).toContain("invalid or expired");
   expect(push).not.toHaveBeenCalled();
   click(render(), "Join team");
-  await flight;
+  await hooks.transition;
   expect(push).toHaveBeenCalledWith("/team/team");
 });
 

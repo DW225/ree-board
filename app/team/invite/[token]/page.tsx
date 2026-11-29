@@ -27,9 +27,9 @@ export default async function TeamInvitePage({
     if (user?.is_anonymous) account = "guest";
     else if (user) {
       const session = await verifySession();
-      account = session.isGuest
-        ? "guest"
-        : (await getTeamRole(session.userId, preview.teamId))
+      if (session.isGuest) account = "guest";
+      else
+        account = (await getTeamRole(session.userId, preview.teamId))
           ? "already-member"
           : "ready";
     }

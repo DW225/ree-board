@@ -147,9 +147,9 @@ export function UpgradeAccountDialog({
               verification code to confirm your email.
             </DialogDescription>
           </DialogHeader>
-          <p role="status" aria-atomic="true" className="sr-only">
+          <output aria-atomic="true" className="sr-only">
             {loading ? "Sending verification code..." : ""}
-          </p>
+          </output>
           <form
             onSubmit={(event) => {
               void handleSendOTP(event);
@@ -188,6 +188,10 @@ export function UpgradeAccountDialog({
     );
   }
 
+  const verificationMessage = emailVerified
+    ? "Email verified. Enter your display name."
+    : "Verification code sent. Enter the code and your display name.";
+
   // Step 2: OTP + Name input
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -203,13 +207,9 @@ export function UpgradeAccountDialog({
             <strong>{email}</strong>
           </DialogDescription>
         </DialogHeader>
-        <p role="status" aria-atomic="true" className="sr-only">
-          {loading
-            ? "Verifying account..."
-            : emailVerified
-              ? "Email verified. Enter your display name."
-              : "Verification code sent. Enter the code and your display name."}
-        </p>
+        <output aria-atomic="true" className="sr-only">
+          {loading ? "Verifying account..." : verificationMessage}
+        </output>
         <form
           onSubmit={(event) => {
             void handleVerifyOTP(event);

@@ -85,18 +85,20 @@ export default async function TeamPage({
           aria-label="Team views"
           className="flex flex-wrap gap-2 border-b border-slate-200 pb-3"
         >
-          {(["boards", "members", "settings"] as const).map((item) => (
+          {(
+            [
+              ["boards", "Boards"],
+              ["members", "Members"],
+              ["settings", "Settings"],
+            ] as const
+          ).map(([item, label]) => (
             <Link
               key={item}
               href={`/team/${team.id}?view=${item}`}
               aria-current={view === item ? "page" : undefined}
               className={`rounded-md px-4 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 ${view === item ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-200"}`}
             >
-              {item === "boards"
-                ? "Boards"
-                : item === "members"
-                  ? "Members"
-                  : "Settings"}
+              {label}
             </Link>
           ))}
         </nav>

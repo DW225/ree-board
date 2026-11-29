@@ -37,13 +37,12 @@ const HomeProvider: FC<HomeProviderProps> = ({
   const count = teamId
     ? boardsSignal.value.length
     : sortedBoardsSignal.value.length;
+  const loadedMessage = `${count} ${count === 1 ? "board" : "boards"} loaded.`;
 
   return (
     <>
       <output aria-label="Board list status" className="sr-only">
-        {!ready
-          ? "Loading boards..."
-          : `${count} ${count === 1 ? "board" : "boards"} loaded.`}
+        {ready ? loadedMessage : "Loading boards..."}
       </output>
       {ready ? (
         children
