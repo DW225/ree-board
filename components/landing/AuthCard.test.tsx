@@ -76,9 +76,7 @@ it("passes the safe invite destination into every auth form stage and preserves 
       >
     );
   AuthCard();
-  expect(jest.mocked(useAuthForm).mock.calls[0]?.[1] === next).toBe(true);
+  expect(jest.mocked(useAuthForm).mock.calls[0]?.[1]).toBe(next);
   jest.mocked(useEffect).mock.calls[0][0]();
-  expect(
-    replace.mock.calls[0]?.[0] === `/?next=${encodeURIComponent(next)}`
-  ).toBe(true);
+  expect(replace.mock.calls[0]?.[0]).toBe(`/?next=${encodeURIComponent(next)}`);
 });

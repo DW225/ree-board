@@ -56,7 +56,7 @@ describe("proxy", () => {
           .flat()
           .some((value) => typeof value === "string" && value.includes(token))
       ).toBe(false);
-      expect(mockUpdateSession.mock.calls.length).toBe(0);
+      expect(mockUpdateSession.mock.calls).toHaveLength(0);
       expect(response.status).toBe(200);
       expect(response.headers.has("location")).toBe(false);
     }

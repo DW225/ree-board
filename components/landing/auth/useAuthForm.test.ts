@@ -94,7 +94,7 @@ it.each(["password", "otp", "signup"])(
     if (stage === "password") await form.handleSignIn(event);
     else if (stage === "otp") await form.handleVerifyOtp(event);
     else await form.handleSignUp(event);
-    expect(push.mock.calls[0]?.[0] === next).toBe(true);
+    expect(push.mock.calls[0]?.[0]).toBe(next);
   }
 );
 it("carries the invite through confirmation-required signup and OTP email options", async () => {
@@ -105,12 +105,12 @@ it("carries the invite through confirmation-required signup and OTP email option
   expect(push).not.toHaveBeenCalled();
   const callback = new URL(signUp.mock.calls[0][0].options.emailRedirectTo);
   expect(callback.pathname).toBe("/api/auth/callback");
-  expect(callback.searchParams.get("next") === next).toBe(true);
+  expect(callback.searchParams.get("next")).toBe(next);
   await form.handleSendOtp(event);
   const otpCallback = new URL(
     signInWithOtp.mock.calls[0][0].options.emailRedirectTo
   );
-  expect(otpCallback.searchParams.get("next") === next).toBe(true);
+  expect(otpCallback.searchParams.get("next")).toBe(next);
 });
 it.each([
   null,

@@ -68,9 +68,9 @@ describe("updateSession", () => {
         `http://localhost:3000/?next=${encodeURIComponent(next)}&redirect=%2Fboard`
       )
     );
-    expect(
-      response.headers.get("location") === `http://localhost:3000${next}`
-    ).toBe(true);
+    expect(response.headers.get("location")).toBe(
+      `http://localhost:3000${next}`
+    );
     expect(response.cookies.get("sb-session")?.value).toBe("refreshed");
   });
 

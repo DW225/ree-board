@@ -34,9 +34,7 @@ test("real Ably inherited team access is subscribe-only and ends at issued-token
   await memberPage
     .getByRole("button", { name: "Join team", exact: true })
     .click();
-  await expect
-    .poll(() => new URL(memberPage.url()).pathname === teamPath)
-    .toBe(true);
+  await expect.poll(() => new URL(memberPage.url()).pathname).toBe(teamPath);
   await page.goto(teamPath);
   const board = await createBoard(page, `Inherited transport ${randomUUID()}`);
   const boardId = board.split("/").at(-1)!;
@@ -46,7 +44,7 @@ test("real Ably inherited team access is subscribe-only and ends at issued-token
     `Cross-team transport ${randomUUID()}`
   );
   const otherBoardId = otherBoard.split("/").at(-1)!;
-  expect(other !== teamPath).toBe(true);
+  expect(other).not.toBe(teamPath);
   await memberPage.goto(board);
   async function token(): Promise<TokenRequest> {
     const response = await memberPage.context().request.post("/api/ably/token");
@@ -166,8 +164,8 @@ test("real Ably tokens restrict capabilities and renew membership on reconnect",
     await page.getByPlaceholder("What went well this sprint?").fill(content);
     await page.getByRole("button", { name: "Add card", exact: true }).click();
     await expect
-      .poll(() => received.filter((value) => value.includes(content)).length)
-      .toBe(1);
+      .poll(() => received.filter((value) => value.includes(content)))
+      .toHaveLength(1);
     await expect(memberPage.getByText(content, { exact: true })).toHaveCount(1);
     const renewed = await client.auth.authorize();
     expect(JSON.parse(renewed.capability!)).toEqual({
@@ -181,8 +179,8 @@ test("real Ably tokens restrict capabilities and renew membership on reconnect",
     await page.getByPlaceholder("What went well this sprint?").fill(after);
     await page.getByRole("button", { name: "Add card", exact: true }).click();
     await expect
-      .poll(() => received.filter((value) => value.includes(after)).length)
-      .toBe(1);
+      .poll(() => received.filter((value) => value.includes(after)))
+      .toHaveLength(1);
 
     await page.getByRole("button", { name: "View board members" }).click();
     await page.getByPlaceholder("Search Members").fill(member.name);

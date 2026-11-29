@@ -20,6 +20,7 @@ const link = {
   creatorName: "Alex",
 };
 test.beforeEach(async ({ page }) => {
+  // These component fixtures use mock endpoints and cannot run against the real app.
   test.skip(process.env.E2E_MOCK !== "1", "Uses isolated mock actions.");
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === "http://127.0.0.1:3100"

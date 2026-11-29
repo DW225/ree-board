@@ -48,9 +48,7 @@ it("uses only the continuation from the local confirmation return URL", async ()
       `https://board.example/api/auth/callback?token_hash=issued&type=email&return_to=${encodeURIComponent(returnTo)}`
     )
   );
-  expect(new URL(response.headers.get("location")!).pathname === next).toBe(
-    true
-  );
+  expect(new URL(response.headers.get("location")!).pathname).toBe(next);
   expect(mockVerify).toHaveBeenCalledWith({
     token_hash: "issued",
     type: "email",
@@ -69,7 +67,7 @@ it("preserves the canonical invitation continuation when Auth verification fails
   );
   const destination = new URL(response.headers.get("location")!);
   expect(destination.searchParams.get("error")).toBe("auth_callback_error");
-  expect(destination.searchParams.get("next") === next).toBe(true);
+  expect(destination.searchParams.get("next")).toBe(next);
   expect(mockVerify).toHaveBeenCalledTimes(1);
   expect(mockExchange).not.toHaveBeenCalled();
 });
@@ -146,9 +144,7 @@ it.each(["code=test", "token_hash=test&type=email"])(
         `https://board.example/api/auth/callback?${auth}&next=${encodeURIComponent(next)}`
       )
     );
-    expect(new URL(response.headers.get("location")!).pathname === next).toBe(
-      true
-    );
+    expect(new URL(response.headers.get("location")!).pathname).toBe(next);
   }
 );
 
@@ -175,5 +171,5 @@ it("preserves a safe invitation destination on an invalid callback for retry", a
   );
   const location = new URL(response.headers.get("location")!);
   expect(location.searchParams.get("error")).toBe("auth_callback_error");
-  expect(location.searchParams.get("next") === next).toBe(true);
+  expect(location.searchParams.get("next")).toBe(next);
 });
