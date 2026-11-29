@@ -11,6 +11,8 @@ import MagicLinkManager from "@/components/board/MagicLink/MagicLinkManager";
 import { GuestBanner } from "@/components/guest/GuestBanner";
 import BoardList from "@/components/home/BoardList";
 import CreateBoardModal from "@/components/home/CreateBoardModal";
+import JoinTeamForm from "@/components/team/JoinTeamForm";
+import type { TeamInviteAccountState } from "@/components/team/JoinTeamForm";
 import DashboardSearch from "@/components/home/DashboardSearch";
 import HomeProvider from "@/components/home/HomeProvider";
 import type { BoardWithRole } from "@/lib/types/board";
@@ -57,6 +59,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import LoadingFixture from "./loading";
+import TeamFixture from "./team";
 
 const params = new URLSearchParams(location.search);
 const guest = params.has("guest");
@@ -204,6 +207,44 @@ function MergeFixture() {
 }
 
 let fixture = <Editor />;
+if (params.get("review") === "team") fixture = <TeamFixture params={params} />;
+if (params.get("review") === "team-invite") {
+  const requested = params.get("account");
+  const account: TeamInviteAccountState =
+    requested === "signed-out" ||
+    requested === "guest" ||
+    requested === "already-member"
+      ? requested
+      : "ready";
+  fixture = (
+    <AppRouterContext.Provider
+      value={{
+        bfcacheId: "team-invite-fixture",
+        back() {},
+        forward() {},
+        refresh() {},
+        push(url) {
+          globalThis.history.pushState(null, "", url);
+        },
+        replace() {},
+        prefetch() {},
+      }}
+    >
+      <main className="flex min-h-screen items-center justify-center p-4">
+        <JoinTeamForm
+          token={"p".repeat(24)}
+          preview={
+            params.has("invalid")
+              ? null
+              : { teamId: "team", teamName: "Product" }
+          }
+          account={account}
+        />
+      </main>
+      <Toaster />
+    </AppRouterContext.Provider>
+  );
+}
 if (params.get("review") === "merge") {
   fixture = <MergeFixture />;
 } else if (params.get("review") === "expiration") {

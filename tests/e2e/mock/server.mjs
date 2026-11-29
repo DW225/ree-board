@@ -15,6 +15,10 @@ const bundle = await build({
   platform: "browser",
   define: { "process.env.NODE_ENV": '"development"', "process.env": "{}" },
   alias: {
+    "@/hooks/useSupabaseSession": "./tests/e2e/mock/team-auth.ts",
+    "@/lib/utils/supabase/client": "./tests/e2e/mock/team-auth.ts",
+    "@/lib/actions/team/link": "./tests/e2e/mock/actions.ts",
+    "@/lib/actions/team/delete": "./tests/e2e/mock/actions.ts",
     ...Object.fromEntries(
       ["post", "task", "vote", "guest", "member", "board", "team"].map(
         (name) => [
@@ -41,6 +45,10 @@ const css = process.env.E2E_PRODUCTION_CSS
     });
 
 const assets = new Map([
+  [
+    "/favicon.svg",
+    ["image/svg+xml", await readFile("public/favicon.svg", "utf8")],
+  ],
   [
     "/editor.js",
     [

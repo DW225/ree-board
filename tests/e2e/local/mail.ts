@@ -62,17 +62,50 @@ export async function waitForMail(
 
 export function confirmationLink(
   html: string,
-  type: "email" | "recovery" = "email"
+  type: "email" | "recovery" = "email",
+  expectedNext?: string
 ) {
+  if (
+    expectedNext !== undefined &&
+    !/^\/team\/invite\/[a-zA-Z0-9_-]{24}$/.test(expectedNext)
+  )
+    throw new Error("Local confirmation continuation is not a team invitation");
   const match = /href="([^"]+)"/.exec(html);
   if (!match) throw new Error("Local confirmation email has no link");
   const url = new URL(match[1].replaceAll("&amp;", "&"));
+  let continuation = url;
+  const returnTo = url.searchParams.get("return_to");
+  if (returnTo !== null) {
+    try {
+      continuation = new URL(returnTo);
+    } catch {
+      throw new Error("Local confirmation return URL is not valid");
+    }
+    if (
+      continuation.origin !== run.appOrigin ||
+      continuation.pathname !== "/api/auth/callback" ||
+      continuation.username ||
+      continuation.password ||
+      continuation.hash ||
+      continuation.searchParams.size !== 1 ||
+      !continuation.searchParams.has("next") ||
+      url.searchParams.has("next")
+    )
+      throw new Error(
+        "Local confirmation return URL has an unexpected destination"
+      );
+  }
   if (
     url.origin !== run.appOrigin ||
     url.pathname !== "/api/auth/callback" ||
     url.username ||
     url.password ||
-    url.searchParams.has("next") ||
+    ["token_hash", "type", "next", "return_to"].some(
+      (key) => url.searchParams.getAll(key).length > 1
+    ) ||
+    url.searchParams.has("code") ||
+    (continuation.searchParams.get("next") ?? "/board") !==
+      (expectedNext ?? "/board") ||
     url.searchParams.has("redirect_to") ||
     url.searchParams.get("type") !== type ||
     !url.searchParams.get("token_hash")

@@ -3,12 +3,12 @@ import type { Page } from "@playwright/test";
 import { expect, run } from "./fixtures";
 import { confirmationLink, mailIds, waitForMail } from "./mail";
 
-export async function signUp(page: Page) {
+export async function signUp(page: Page, invitationPath?: string) {
   const email = `user-${randomUUID()}@ree-board.test`;
   const name = email.split("@")[0];
   const password = `Local-${randomUUID()}!9`;
   const before = await mailIds(email);
-  await page.goto("/");
+  if (!invitationPath) await page.goto("/");
   await page.getByLabel("Full name").fill(name);
   await page.getByLabel("Email address", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
@@ -29,8 +29,10 @@ export async function signUp(page: Page) {
     page.getByRole("heading", { name: "Check your email" })
   ).toBeVisible();
   const mail = await waitForMail(email, "Ree Board: confirm email", before);
-  await page.goto(confirmationLink(mail.HTML));
-  await expect(page).toHaveURL(`${run.appOrigin}/board`);
+  await page.goto(confirmationLink(mail.HTML, "email", invitationPath));
+  await expect
+    .poll(() => new URL(page.url()).pathname === (invitationPath ?? "/board"))
+    .toBe(true);
   return { email, password, name };
 }
 
@@ -62,4 +64,34 @@ export async function createBoard(page: Page, title: string) {
       "Connected"
     );
   return new URL(page.url()).pathname;
+}
+
+export async function createTeam(page: Page, name: string) {
+  await page.goto("/team");
+  await page.getByRole("button", { name: "Create team", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByLabel("Team name", { exact: true })
+    .fill(name);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Create team", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+export async function teamInvitation(page: Page, teamPath: string) {
+  await page.goto(`${teamPath}?view=settings`);
+  await page
+    .getByRole("button", { name: "Create invitation link", exact: true })
+    .click();
+  const field = page.getByLabel("New invitation link", { exact: true });
+  await expect(field).toBeVisible();
+  const invitation = new URL(await field.inputValue());
+  expect(
+    invitation.origin === run.appOrigin &&
+      invitation.pathname.startsWith("/team/invite/")
+  ).toBe(true);
+  return invitation.pathname;
 }
