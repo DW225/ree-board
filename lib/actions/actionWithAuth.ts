@@ -6,6 +6,7 @@ import {
   NotBoardMemberError,
 } from "@/lib/errors/ServerActionErrors";
 import type { Board } from "@/lib/types/board";
+import type { VerifiedSession } from "@/lib/types/session";
 import type { User } from "@/lib/types/user";
 import { logger } from "@/lib/utils/logger";
 
@@ -27,7 +28,7 @@ import { logger } from "@/lib/utils/logger";
  * }
  */
 export async function actionWithAuth<T>(
-  action: (userId: User["id"]) => Promise<T>,
+  action: (userId: User["id"], session: VerifiedSession) => Promise<T>
 ): Promise<T> {
   // Verify session using centralized DAL
   // This will redirect to login if not authenticated (throws)
@@ -35,7 +36,7 @@ export async function actionWithAuth<T>(
 
   logger.debug("Action authenticated", { userId: session.userId });
 
-  return await action(session.userId);
+  return await action(session.userId, session);
 }
 
 /**
@@ -62,7 +63,7 @@ export async function actionWithAuth<T>(
 export async function rbacWithAuth<T>(
   boardId: Board["id"],
   action: (userId: User["id"], role: Role) => Promise<T>,
-  minRole: Role = Role.member, // Default: members and owners (no guests)
+  minRole: Role = Role.member // Default: members and owners (no guests)
 ): Promise<T> {
   // Verify session using centralized DAL
   const session = await verifySession();
@@ -109,7 +110,7 @@ export async function rbacWithAuth<T>(
  */
 export async function rbacMemberOnly<T>(
   boardId: Board["id"],
-  action: (userId: User["id"], role: Role) => Promise<T>,
+  action: (userId: User["id"], role: Role) => Promise<T>
 ): Promise<T> {
   return rbacWithAuth(boardId, action, Role.guest);
 }
