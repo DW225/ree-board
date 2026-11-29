@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { getSafeRedirectPath } from "@/lib/utils/redirect";
 import { updateSession } from "@/lib/utils/supabase/middleware";
 
 /**
@@ -22,13 +23,17 @@ export async function proxy(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
 
-  if (publicPaths.includes(pathname) || pathname.startsWith("/api/e2e/")) {
+  if (
+    publicPaths.includes(pathname) ||
+    /^\/team\/invite\/[^/]+\/?$/.test(pathname) ||
+    pathname.startsWith("/api/e2e/")
+  ) {
     // Local E2E handlers reject production requests and check their own access.
     return NextResponse.next();
   }
 
   if (process.env.NODE_ENV === "development") {
-    console.debug("Middleware: Checking authentication for", pathname);
+    console.debug("Middleware: Checking authentication");
   }
 
   // Update session (refresh cookies) and get user for all requests
@@ -38,7 +43,10 @@ export async function proxy(request: NextRequest) {
   if (!user && pathname !== "/") {
     // No user on protected route - redirect to sign-in
     const redirectUrl = new URL("/", request.url);
-    redirectUrl.searchParams.set("redirect", pathname);
+    redirectUrl.searchParams.set(
+      "next",
+      getSafeRedirectPath(pathname + request.nextUrl.search)
+    );
     const redirectResponse = NextResponse.redirect(redirectUrl);
     response.cookies.getAll().forEach((cookie) => {
       redirectResponse.cookies.set(cookie.name, cookie.value, cookie);

@@ -6,6 +6,7 @@ import { Github, Shield, Zap } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { toast } from "sonner";
+import { getSafeRedirectPath } from "@/lib/utils/redirect";
 import { CheckEmailCard } from "./auth/CheckEmailCard";
 import type { SigninTab } from "./auth/constants";
 import { MagicLinkForm } from "./auth/MagicLinkForm";
@@ -76,8 +77,9 @@ const AUTH_ERROR_MESSAGES = new Map([
 
 export default function AuthCard() {
   const otpControls = useOtpInput();
-  const auth = useAuthForm(otpControls);
   const searchParams = useSearchParams();
+  const next = getSafeRedirectPath(searchParams.get("next"));
+  const auth = useAuthForm(otpControls, next);
   const router = useRouter();
 
   useEffect(() => {
@@ -87,8 +89,10 @@ export default function AuthCard() {
       AUTH_ERROR_MESSAGES.get(error) ??
         "Something went wrong. Please try again."
     );
-    router.replace("/");
-  }, [searchParams, router]);
+    router.replace(
+      next === "/board" ? "/" : `/?next=${encodeURIComponent(next)}`
+    );
+  }, [searchParams, router, next]);
 
   if (auth.checkEmail) {
     return (

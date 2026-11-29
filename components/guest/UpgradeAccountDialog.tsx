@@ -15,13 +15,16 @@ import {
   verifyGuestUpgradeOTP,
 } from "@/lib/actions/guest/action";
 import { Loader2 } from "lucide-react";
-import type { SubmitEvent } from "react";
+import type { ComponentProps, SubmitEvent } from "react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { getSafeRedirectPath } from "@/lib/utils/redirect";
 
 interface UpgradeAccountDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  nextPath?: string;
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>["onCloseAutoFocus"];
 }
 
 /**
@@ -31,6 +34,8 @@ interface UpgradeAccountDialogProps {
 export function UpgradeAccountDialog({
   open,
   onOpenChange,
+  nextPath,
+  onCloseAutoFocus,
 }: Readonly<UpgradeAccountDialogProps>) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -66,11 +71,6 @@ export function UpgradeAccountDialog({
       if (result.success && result.needsOtp) {
         setNeedsOtp(true);
         setEmailVerified(result.emailVerified === true);
-        toast.success(
-          result.emailVerified
-            ? "Email verified. Enter your display name."
-            : "Verification code sent to your email"
-        );
       } else {
         setError(result.error || "Failed to send verification code");
         toast.error(result.error || "Failed to send verification code");
@@ -119,13 +119,15 @@ export function UpgradeAccountDialog({
         toast.success("Account upgraded successfully!");
         onOpenChange(false);
         // Reload to update UI with new auth state
-        globalThis.location.reload();
+        if (nextPath !== undefined)
+          globalThis.location.assign(getSafeRedirectPath(nextPath));
+        else globalThis.location.reload();
       } else {
         setError(result.error || "Invalid verification code");
         toast.error(result.error || "Invalid verification code");
       }
-    } catch (error) {
-      console.error("Error verifying OTP:", error);
+    } catch {
+      console.error("Account verification or navigation failed.");
       setError("An unexpected error occurred. Please try again.");
       toast.error("An unexpected error occurred. Please try again.");
     } finally {
@@ -137,7 +139,7 @@ export function UpgradeAccountDialog({
   if (!needsOtp) {
     return (
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent>
+        <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
           <DialogHeader>
             <DialogTitle>Upgrade Your Account</DialogTitle>
             <DialogDescription>
@@ -145,6 +147,9 @@ export function UpgradeAccountDialog({
               verification code to confirm your email.
             </DialogDescription>
           </DialogHeader>
+          <p role="status" aria-atomic="true" className="sr-only">
+            {loading ? "Sending verification code..." : ""}
+          </p>
           <form
             onSubmit={(event) => {
               void handleSendOTP(event);
@@ -164,11 +169,9 @@ export function UpgradeAccountDialog({
                 autoFocus
               />
             </div>
-            {error && (
-              <p role="alert" className="text-sm text-red-600">
-                {error}
-              </p>
-            )}
+            <p role="alert" className="text-sm text-red-600">
+              {error}
+            </p>
             <Button type="submit" disabled={loading} className="w-full">
               {loading ? (
                 <>
@@ -188,7 +191,7 @@ export function UpgradeAccountDialog({
   // Step 2: OTP + Name input
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>
             {emailVerified ? "Complete Your Account" : "Verify Your Email"}
@@ -200,6 +203,13 @@ export function UpgradeAccountDialog({
             <strong>{email}</strong>
           </DialogDescription>
         </DialogHeader>
+        <p role="status" aria-atomic="true" className="sr-only">
+          {loading
+            ? "Verifying account..."
+            : emailVerified
+              ? "Email verified. Enter your display name."
+              : "Verification code sent. Enter the code and your display name."}
+        </p>
         <form
           onSubmit={(event) => {
             void handleVerifyOTP(event);
@@ -241,11 +251,9 @@ export function UpgradeAccountDialog({
               Letters, numbers, spaces, underscores, and hyphens only
             </p>
           </div>
-          {error && (
-            <p role="alert" className="text-sm text-red-600">
-              {error}
-            </p>
-          )}
+          <p role="alert" className="text-sm text-red-600">
+            {error}
+          </p>
           <div className="space-y-2">
             <Button type="submit" disabled={loading} className="w-full">
               {loading ? (

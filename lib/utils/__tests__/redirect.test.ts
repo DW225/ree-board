@@ -176,13 +176,21 @@ describe("getSafeRedirectPath", () => {
   });
 
   describe("security logging", () => {
+    it("does not log a rejected path that can contain an invitation token", () => {
+      const path = `https://external.invalid/team/invite/${"p".repeat(24)}`;
+      getSafeRedirectPath(path);
+      expect(consoleWarnSpy).toHaveBeenCalled();
+      expect(JSON.stringify(consoleWarnSpy.mock.calls).includes(path)).toBe(
+        false
+      );
+    });
     it("should log warning when rejecting malicious paths", () => {
       getSafeRedirectPath("https://evil.com");
 
       expect(consoleWarnSpy).toHaveBeenCalledWith(
         "Invalid redirect path rejected:",
         expect.objectContaining({
-          path: "https://evil.com",
+          errors: expect.any(Array),
         })
       );
     });
@@ -193,7 +201,7 @@ describe("getSafeRedirectPath", () => {
       expect(consoleWarnSpy).toHaveBeenCalledWith(
         "Invalid redirect path rejected:",
         expect.objectContaining({
-          path: "//evil.com",
+          errors: expect.any(Array),
         })
       );
     });

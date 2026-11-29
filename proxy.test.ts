@@ -1,4 +1,11 @@
-import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from "@jest/globals";
 import type { User } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { updateSession } from "@/lib/utils/supabase/middleware";
@@ -16,6 +23,65 @@ describe("proxy", () => {
     jest.clearAllMocks();
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each(["signed-out", "guest", "registered"])(
+    "allows public invitations without path logging for %s accounts",
+    async (account) => {
+      jest.replaceProperty(process, "env", {
+        ...process.env,
+        NODE_ENV: "development",
+      });
+      const debug = jest
+        .spyOn(console, "debug")
+        .mockImplementation(() => undefined);
+      const token = "p".repeat(24);
+      mockUpdateSession.mockResolvedValue({
+        response: NextResponse.next(),
+        user:
+          account === "signed-out"
+            ? null
+            : {
+                ...authenticatedUser,
+                is_anonymous: account === "guest",
+              },
+      });
+      const response = await proxy(
+        new NextRequest(`http://localhost:3000/team/invite/${token}`)
+      );
+      expect(
+        debug.mock.calls
+          .flat()
+          .some((value) => typeof value === "string" && value.includes(token))
+      ).toBe(false);
+      expect(mockUpdateSession.mock.calls.length).toBe(0);
+      expect(response.status).toBe(200);
+      expect(response.headers.has("location")).toBe(false);
+    }
+  );
+
+  it.each([
+    "/team",
+    "/team/team-id",
+    "/team/invite",
+    "/team/invite/extra/segment",
+  ])("keeps the protected Team route %s behind sign-in", async (path) => {
+    mockUpdateSession.mockResolvedValue({
+      response: NextResponse.next(),
+      user: null,
+    });
+    const response = await proxy(
+      new NextRequest(`http://localhost:3000${path}?tab=summary`)
+    );
+    expect(mockUpdateSession).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(307);
+    const location = new URL(response.headers.get("location")!);
+    expect(location.searchParams.get("next")).toBe(`${path}?tab=summary`);
+    expect(location.searchParams.has("redirect")).toBe(false);
+  });
+
   it("redirects unauthenticated protected requests and preserves refreshed cookies", async () => {
     const request = new NextRequest("http://localhost:3000/board/board-1");
     const sessionResponse = NextResponse.next();
@@ -29,7 +95,7 @@ describe("proxy", () => {
 
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe(
-      "http://localhost:3000/?redirect=%2Fboard%2Fboard-1",
+      "http://localhost:3000/?next=%2Fboard%2Fboard-1"
     );
     expect(response.cookies.get("sb-session")?.value).toBe("refreshed");
   });
@@ -51,7 +117,7 @@ describe("proxy", () => {
   it("returns the authenticated root redirect from the session updater", async () => {
     const request = new NextRequest("http://localhost:3000/");
     const sessionResponse = NextResponse.redirect(
-      "http://localhost:3000/board",
+      "http://localhost:3000/board"
     );
     mockUpdateSession.mockResolvedValue({
       response: sessionResponse,
@@ -62,7 +128,7 @@ describe("proxy", () => {
 
     expect(response).toBe(sessionResponse);
     expect(response.headers.get("location")).toBe(
-      "http://localhost:3000/board",
+      "http://localhost:3000/board"
     );
   });
 

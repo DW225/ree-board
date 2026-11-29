@@ -1,3 +1,4 @@
+import { getSafeRedirectPath } from "@/lib/utils/redirect";
 import { validateLocalE2e } from "@/lib/config/localE2e";
 import { createServerClient } from "@supabase/ssr";
 import type { User } from "@supabase/supabase-js";
@@ -7,26 +8,6 @@ import invariant from "tiny-invariant";
 interface SessionUpdateResult {
   response: NextResponse;
   user: User | null;
-}
-
-function getSafeRedirectUrl(
-  redirectParam: string | null,
-  request: NextRequest
-): URL {
-  const fallbackUrl = new URL("/board", request.url);
-
-  if (!redirectParam?.startsWith("/")) {
-    return fallbackUrl;
-  }
-
-  try {
-    const requestedUrl = new URL(redirectParam, request.url);
-    return requestedUrl.origin === request.nextUrl.origin
-      ? requestedUrl
-      : fallbackUrl;
-  } catch {
-    return fallbackUrl;
-  }
 }
 
 /**
@@ -94,12 +75,17 @@ export async function updateSession(
   // Special handling for sign-in page: redirect authenticated users to /board
   if (pathname === "/" && user) {
     // User is authenticated and trying to access sign-in page
-    // Check if there's a redirect parameter they were trying to reach
-    const redirectParam = request.nextUrl.searchParams.get("redirect");
+    // Prefer the shared next contract; keep old redirect links compatible.
+    const redirectParam =
+      request.nextUrl.searchParams.get("next") ??
+      request.nextUrl.searchParams.get("redirect");
 
     // Resolve the redirect before trusting it because URL parsing strips some
     // control characters that can turn an apparent path into another origin.
-    const redirectUrl = getSafeRedirectUrl(redirectParam, request);
+    const redirectUrl = new URL(
+      getSafeRedirectPath(redirectParam),
+      request.url
+    );
 
     // Create redirect response and copy cookies
     const redirectResponse = NextResponse.redirect(redirectUrl);

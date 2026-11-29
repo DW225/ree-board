@@ -79,7 +79,6 @@ export function getSafeRedirectPath(path: string | null): string {
   if (!result.success) {
     // Log validation failure for security monitoring
     console.warn("Invalid redirect path rejected:", {
-      path,
       errors: result.error.issues,
     });
     return defaultPath;

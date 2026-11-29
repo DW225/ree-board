@@ -1,16 +1,21 @@
 import { createClient } from "@/lib/utils/supabase/client";
 import { PasswordSchema } from "@/lib/utils/validation/password";
+import { getSafeRedirectPath } from "@/lib/utils/redirect";
 import type { CaptchaHandle } from "@/components/common/Captcha";
 import { useRouter } from "next/navigation";
 import type { SubmitEvent } from "react";
 import { useMemo, useRef, useState } from "react";
 import type { MagicLinkStage, Mode, SigninTab } from "./constants";
 
-export function useAuthForm(otpControls: {
-  resetOtp: () => void;
-  focusFirst: () => void;
-  otp: string[];
-}) {
+export function useAuthForm(
+  otpControls: {
+    resetOtp: () => void;
+    focusFirst: () => void;
+    otp: string[];
+  },
+  rawNext: string | null = null
+) {
+  const next = getSafeRedirectPath(rawNext);
   const [mode, setMode] = useState<Mode>("signup");
   const [signinTab, setSigninTab] = useState<SigninTab>("password");
   const [magicLinkStage, setMagicLinkStage] = useState<MagicLinkStage>("email");
@@ -77,6 +82,7 @@ export function useAuthForm(otpControls: {
         password,
         options: {
           data: { full_name: name },
+          emailRedirectTo: `${globalThis.location.origin}/api/auth/callback?next=${encodeURIComponent(next)}`,
           captchaToken: captchaToken ?? undefined,
         },
       });
@@ -85,7 +91,7 @@ export function useAuthForm(otpControls: {
         setError(error.message);
         resetCaptcha();
       } else if (data.session) {
-        router.push("/board");
+        router.push(next);
       } else {
         setCheckEmail(true);
       }
@@ -119,7 +125,7 @@ export function useAuthForm(otpControls: {
         setError(error.message);
         resetCaptcha();
       } else {
-        router.push("/board");
+        router.push(next);
       }
     } catch {
       setError("An unexpected error occurred. Please try again.");
@@ -143,7 +149,10 @@ export function useAuthForm(otpControls: {
     try {
       const { error } = await supabase.auth.signInWithOtp({
         email,
-        options: { captchaToken: captchaToken ?? undefined },
+        options: {
+          captchaToken: captchaToken ?? undefined,
+          emailRedirectTo: `${globalThis.location.origin}/api/auth/callback?next=${encodeURIComponent(next)}`,
+        },
       });
       if (error) {
         setError(error.message);
@@ -189,7 +198,7 @@ export function useAuthForm(otpControls: {
       if (error) {
         setError(error.message);
       } else {
-        router.push("/board");
+        router.push(next);
       }
     } catch {
       setError("An unexpected error occurred. Please try again.");
