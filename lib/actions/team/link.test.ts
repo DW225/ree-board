@@ -169,19 +169,31 @@ it("reuses a Never link across accounts, joins repeatedly, and preserves an exis
 it("keeps one membership during concurrent joins and permits a retry after contention", async () => {
   const created = await createLink();
   session("alpha");
-  const results = await Promise.allSettled([
+  const transactions = jest.spyOn(db, "transaction");
+  const results = await Promise.all([
     actions.joinTeamAction({ token: tokenOf(created) }),
     actions.joinTeamAction({ token: tokenOf(created) }),
   ]);
-  expect(
-    results.some(
-      (result) =>
-        result.status === "fulfilled" &&
-        result.value.success &&
-        !result.value.data.alreadyMember
-    )
-  ).toBe(true);
-  expect(results.every((result) => result.status === "fulfilled")).toBe(true);
+  const joined = results.find(
+    (result) => result.success && !result.data.alreadyMember
+  );
+  expect(joined).toEqual({
+    success: true,
+    data: { teamId: "team", alreadyMember: false },
+  });
+  const otherIndex = results.findIndex((result) => result !== joined);
+  const other = results[otherIndex];
+  expect([
+    { success: true, data: { teamId: "team", alreadyMember: true } },
+    { success: false, error: "internal" },
+  ]).toContainEqual(other);
+  if (other?.success === false) {
+    await expect(
+      transactions.mock.results[otherIndex].value
+    ).rejects.toMatchObject({
+      code: "SQLITE_BUSY",
+    });
+  }
   expect(
     teamData(await actions.joinTeamAction({ token: tokenOf(created) }))
   ).toEqual({

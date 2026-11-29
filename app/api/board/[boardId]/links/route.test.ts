@@ -85,6 +85,7 @@ it.each(["create", "revoke"])(
         params: Promise.resolve({ boardId: "team-board" }),
       });
       expect(response.ok).toBe(false);
+      expect(pending).toHaveBeenCalledTimes(1);
       expect((await db.$client.execute("SELECT * FROM links")).rows).toEqual(
         before
       );
