@@ -1,7 +1,12 @@
 import { teamData } from "@/lib/utils/teamResult";
 import * as schema from "@/db/schema";
-import { pushSQLiteSchema } from "drizzle-kit/api";
 import type * as TestDatabase from "@/tests/helpers/database";
+import {
+  beforeTeamTransaction,
+  guestSessions,
+  initializeTeamDatabase,
+  session,
+} from "@/tests/helpers/team-fixtures";
 import { verifySession } from "@/lib/dal";
 import { db } from "@/lib/db/client";
 import type { User } from "@/lib/types/user";
@@ -39,16 +44,9 @@ it("returns safe last-owner feedback through the server action contract", async 
 });
 const state = async () =>
   (await client.execute("SELECT * FROM team_member ORDER BY id")).rows;
-function session(userId: User["id"] = "actor", isGuest = false) {
-  jest
-    .mocked(verifySession)
-    .mockResolvedValue({ isAuth: true, userId, supabaseId: userId, isGuest });
-}
 
 beforeAll(async () => {
-  const setup = await pushSQLiteSchema(schema, db);
-  await setup.apply();
-  await client.execute("PRAGMA foreign_keys = ON");
+  await initializeTeamDatabase();
   for (const id of ["actor", "alpha", "beta", "outsider", "guest"]) {
     await db.insert(schema.userTable).values({
       id,
@@ -259,13 +257,14 @@ it("rejects a target from another team and an absent membership without changing
   expect(await state()).toEqual(before);
 });
 
-it.each(["session", "local", "legacy-session"])(
-  "denies all operations for a %s guest",
-  async (kind) => {
-    session("actor", kind !== "local");
-    await client.execute(
-      `UPDATE user SET is_guest = ${kind === "local" ? "1" : kind === "legacy-session" ? "NULL" : "0"} WHERE id = 'actor'`
-    );
+it.each(guestSessions)(
+  "denies all operations for a $kind guest",
+  async ({ isGuest, storedGuest }) => {
+    session("actor", isGuest);
+    await client.execute({
+      sql: "UPDATE user SET is_guest = ? WHERE id = 'actor'",
+      args: [storedGuest],
+    });
     const before = await state();
     for (const operation of [
       () => actions.createTeamAction({ name: "Denied" }),
@@ -294,9 +293,29 @@ it.each(["session", "local", "legacy-session"])(
   }
 );
 
-it.each(["leave", "remove", "demote"])(
-  "keeps one Owner during simultaneous owner %s operations",
-  async (operation) => {
+const ownerDepartures = [
+  {
+    operation: "leave",
+    removeOwner: () => actions.leaveTeamAction({ teamId: "team" }),
+  },
+  {
+    operation: "remove",
+    removeOwner: (userId: User["id"]) =>
+      actions.removeTeamMemberAction({ teamId: "team", userId }),
+  },
+  {
+    operation: "demote",
+    removeOwner: (userId: User["id"]) =>
+      actions.updateTeamMemberRoleAction({
+        teamId: "team",
+        userId,
+        role: "member",
+      }),
+  },
+];
+it.each(ownerDepartures)(
+  "keeps one Owner during simultaneous owner $operation operations",
+  async ({ removeOwner }) => {
     teamData(
       await actions.updateTeamMemberRoleAction({
         teamId: "team",
@@ -306,15 +325,7 @@ it.each(["leave", "remove", "demote"])(
     );
     const depart = (userId: User["id"]) => {
       session(userId);
-      if (operation === "leave")
-        return actions.leaveTeamAction({ teamId: "team" });
-      if (operation === "remove")
-        return actions.removeTeamMemberAction({ teamId: "team", userId });
-      return actions.updateTeamMemberRoleAction({
-        teamId: "team",
-        userId,
-        role: "member",
-      });
+      return removeOwner(userId);
     };
     const results = await Promise.allSettled([depart("actor"), depart("beta")]);
     expect(
@@ -340,21 +351,11 @@ it.each(["leave", "remove", "demote"])(
   }
 );
 
-it.each(["leave", "remove", "demote"])(
-  "rejects a sole Owner %s without changing rows",
-  async (operation) => {
+it.each(ownerDepartures)(
+  "rejects a sole Owner $operation without changing rows",
+  async ({ removeOwner }) => {
     const before = await state();
-    const result =
-      operation === "leave"
-        ? actions.leaveTeamAction({ teamId: "team" })
-        : operation === "remove"
-          ? actions.removeTeamMemberAction({ teamId: "team", userId: "actor" })
-          : actions.updateTeamMemberRoleAction({
-              teamId: "team",
-              userId: "actor",
-              role: "member",
-            });
-    await expect(result).resolves.toMatchObject({
+    await expect(removeOwner("actor")).resolves.toMatchObject({
       success: false,
       error: "last_owner",
     });
@@ -370,20 +371,16 @@ it("rechecks owner authority after authentication and before the write", async (
       role: "owner",
     })
   );
-  const transaction = db.transaction.bind(db);
-  jest
-    .spyOn(db, "transaction")
-    .mockImplementationOnce(async (callback, config) => {
-      session("beta");
-      teamData(
-        await actions.updateTeamMemberRoleAction({
-          teamId: "team",
-          userId: "actor",
-          role: "member",
-        })
-      );
-      return transaction(callback, config);
-    });
+  beforeTeamTransaction(async () => {
+    session("beta");
+    teamData(
+      await actions.updateTeamMemberRoleAction({
+        teamId: "team",
+        userId: "actor",
+        role: "member",
+      })
+    );
+  });
   await expect(
     actions.renameTeamAction({ teamId: "team", name: "Denied" })
   ).resolves.toMatchObject({ success: false, error: "owner_required" });
@@ -395,13 +392,9 @@ it("rechecks owner authority after authentication and before the write", async (
 });
 
 it("rechecks account state inside the transaction", async () => {
-  const transaction = db.transaction.bind(db);
-  jest
-    .spyOn(db, "transaction")
-    .mockImplementationOnce(async (callback, config) => {
-      await client.execute("UPDATE user SET is_guest = 1 WHERE id = 'actor'");
-      return transaction(callback, config);
-    });
+  beforeTeamTransaction(() =>
+    client.execute("UPDATE user SET is_guest = 1 WHERE id = 'actor'")
+  );
   const before = await state();
   await expect(
     actions.addTeamMemberAction({ teamId: "team", userId: "alpha" })
@@ -428,29 +421,34 @@ it("lists only teams owned by the verified registered caller", async () => {
   });
 });
 
-it.each(["add", "role"])(
-  "rechecks a target account before the %s write",
-  async (operation) => {
-    const target = operation === "add" ? "alpha" : "beta";
-    const transaction = db.transaction.bind(db);
-    jest
-      .spyOn(db, "transaction")
-      .mockImplementationOnce(async (callback, config) => {
-        await client.execute({
-          sql: "UPDATE user SET is_guest = 1 WHERE id = ?",
-          args: [target],
-        });
-        return transaction(callback, config);
-      });
+it.each([
+  {
+    operation: "add",
+    target: "alpha",
+    write: () =>
+      actions.addTeamMemberAction({ teamId: "team", userId: "alpha" }),
+  },
+  {
+    operation: "role",
+    target: "beta",
+    write: () =>
+      actions.updateTeamMemberRoleAction({
+        teamId: "team",
+        userId: "beta",
+        role: "owner",
+      }),
+  },
+])(
+  "rechecks a target account before the $operation write",
+  async ({ target, write }) => {
+    beforeTeamTransaction(() =>
+      client.execute({
+        sql: "UPDATE user SET is_guest = 1 WHERE id = ?",
+        args: [target],
+      })
+    );
     const before = await state();
-    const result =
-      operation === "add"
-        ? await actions.addTeamMemberAction({ teamId: "team", userId: target })
-        : await actions.updateTeamMemberRoleAction({
-            teamId: "team",
-            userId: target,
-            role: "owner",
-          });
+    const result = await write();
     expect(result).toEqual({ success: false, error: "registered_required" });
     expect(await state()).toEqual(before);
   }

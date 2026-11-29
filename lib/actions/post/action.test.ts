@@ -1,7 +1,6 @@
-import * as schema from "@/db/schema";
-import { pushSQLiteSchema } from "drizzle-kit/api";
 /// <reference types="jest" />
 import type * as TestDatabase from "@/tests/helpers/database";
+import { seedActionBoards } from "@/tests/helpers/board-fixtures";
 import { Role } from "@/lib/constants/role";
 import { PostType } from "@/lib/constants/post";
 import { verifySession } from "@/lib/dal";
@@ -11,7 +10,6 @@ import {
   UpdatePostContentAction,
   MergePostsAction,
 } from "./action";
-import type * as Crypto from "node:crypto";
 import { ZodError } from "zod";
 jest.mock("@/lib/dal", () => ({ verifySession: jest.fn() }));
 jest.mock("@/lib/utils/logger", () => ({
@@ -22,9 +20,7 @@ jest.mock("@/lib/utils/logger", () => ({
     logActionError: jest.fn(),
   },
 }));
-jest.mock("nanoid", () => ({
-  nanoid: () => jest.requireActual<typeof Crypto>("node:crypto").randomUUID(),
-}));
+jest.mock("nanoid", () => ({ nanoid: () => crypto.randomUUID() }));
 jest.mock("@/lib/db/client", () =>
   jest
     .requireActual<typeof TestDatabase>("@/tests/helpers/database")
@@ -54,23 +50,7 @@ const input = () => ({
   createdAt: new Date("2099-01-01"),
   updatedAt: new Date("2099-01-01"),
 });
-beforeAll(async () => {
-  const setup = await pushSQLiteSchema(schema, db);
-  await setup.apply();
-  await client.execute("PRAGMA foreign_keys = ON");
-  for (const id of ["actor", "victim"]) {
-    await db.insert(schema.userTable).values({
-      id,
-      name: id,
-      email: id + "@example.invalid",
-      supabase_id: id,
-    });
-  }
-  await db.insert(schema.boardTable).values([
-    { id: "board-a", title: "Board A", state: 0 },
-    { id: "board-b", title: "Board B", state: 0 },
-  ]);
-});
+beforeAll(() => seedActionBoards(db, "victim"));
 beforeEach(async () => {
   jest.clearAllMocks();
   mockPublish.mockResolvedValue(undefined);

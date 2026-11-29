@@ -16,10 +16,12 @@ const bundle = await build({
   define: { "process.env.NODE_ENV": '"development"', "process.env": "{}" },
   alias: {
     ...Object.fromEntries(
-      ["post", "task", "vote", "guest", "member", "board"].map((name) => [
-        `@/lib/actions/${name}/action`,
-        "./tests/e2e/mock/actions.ts",
-      ])
+      ["post", "task", "vote", "guest", "member", "board", "team"].map(
+        (name) => [
+          `@/lib/actions/${name}/action`,
+          "./tests/e2e/mock/actions.ts",
+        ]
+      )
     ),
     "next/dynamic": "./tests/e2e/mock/dynamic.tsx",
   },

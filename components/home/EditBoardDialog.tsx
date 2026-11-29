@@ -19,12 +19,14 @@ import { Loader2, Lock, Users, X } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
+import BoardTeamSelect from "./BoardTeamSelect";
 
 interface EditBoardDialogProps {
   boardId: Board["id"];
   currentTitle: Board["title"];
   currentDescription: Board["description"];
   currentVisibility: Board["visibility"];
+  currentTeamId: Board["teamId"];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -35,6 +37,7 @@ export default function EditBoardDialog({
   currentTitle,
   currentDescription,
   currentVisibility,
+  currentTeamId,
   open,
   onOpenChange,
 }: Readonly<EditBoardDialogProps>) {
@@ -42,7 +45,10 @@ export default function EditBoardDialog({
   const [titleError, setTitleError] = useState<string>("");
   const [description, setDescription] = useState(currentDescription ?? "");
   const [visibility, setVisibility] = useState(currentVisibility);
+  const [teamId, setTeamId] = useState(currentTeamId);
+  const [creatingTeam, setCreatingTeam] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const isBusy = isPending || creatingTeam;
 
   const [previous, setPrevious] = useState({
     open,
@@ -50,6 +56,7 @@ export default function EditBoardDialog({
     currentTitle,
     currentDescription,
     currentVisibility,
+    currentTeamId,
   });
   if (open !== previous.open || boardId !== previous.boardId) {
     setPrevious({
@@ -58,12 +65,14 @@ export default function EditBoardDialog({
       currentTitle,
       currentDescription,
       currentVisibility,
+      currentTeamId,
     });
     if (open) {
       setTitle(currentTitle);
       setTitleError("");
       setDescription(currentDescription ?? "");
       setVisibility(currentVisibility);
+      setTeamId(currentTeamId);
     }
   }
 
@@ -78,15 +87,21 @@ export default function EditBoardDialog({
   };
 
   const handleSubmit = () => {
-    if (isPending || !validateTitle(title)) return;
+    if (isBusy || !validateTitle(title) || (visibility === "team" && !teamId))
+      return;
 
     const details: Parameters<typeof updateBoardAction>[1] = {};
     if (title.trim() !== previous.currentTitle) details.title = title.trim();
     const nextDescription = description.trim() || null;
     if (nextDescription !== previous.currentDescription)
       details.description = nextDescription;
-    if (visibility !== previous.currentVisibility)
+    if (
+      visibility !== previous.currentVisibility ||
+      teamId !== previous.currentTeamId
+    ) {
       details.visibility = visibility;
+      details.teamId = visibility === "team" ? teamId : null;
+    }
     if (Object.keys(details).length === 0) {
       onOpenChange(false);
       return;
@@ -117,11 +132,11 @@ export default function EditBoardDialog({
     <Dialog
       open={open}
       onOpenChange={(val) => {
-        if (!val && isPending) return;
+        if (!val && isBusy) return;
         onOpenChange(val);
       }}
     >
-      <DialogContent className="sm:max-w-[520px] p-0 gap-0 rounded-xl border border-[#E2E8F0] shadow-lg overflow-hidden [&>button:last-of-type]:hidden">
+      <DialogContent className="sm:max-w-[520px] max-h-[90dvh] p-0 gap-0 rounded-xl border border-[#E2E8F0] shadow-lg overflow-y-auto [&>button:last-of-type]:hidden">
         {/* Screen-reader description */}
         <DialogDescription className="sr-only">
           Edit your board name, description, and visibility settings.
@@ -140,7 +155,7 @@ export default function EditBoardDialog({
           <button
             type="button"
             onClick={() => onOpenChange(false)}
-            disabled={isPending}
+            disabled={isBusy}
             aria-label="Close edit board dialog"
             className="flex items-center justify-center w-8 h-8 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] hover:bg-slate-100 transition-colors shrink-0 mt-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -161,7 +176,7 @@ export default function EditBoardDialog({
             <Input
               id="edit-board-name"
               value={title}
-              disabled={isPending}
+              disabled={isBusy}
               onChange={(e) => {
                 setTitle(e.target.value);
                 if (titleError) validateTitle(e.target.value);
@@ -203,7 +218,7 @@ export default function EditBoardDialog({
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Board description"
               rows={3}
-              disabled={isPending}
+              disabled={isBusy}
               className="rounded-lg border-[#E2E8F0] resize-none text-sm"
             />
           </div>
@@ -217,13 +232,13 @@ export default function EditBoardDialog({
               aria-label="Board visibility"
               aria-describedby="board-visibility-help"
               className="flex gap-3 disabled:opacity-50"
-              disabled={isPending}
+              disabled={isBusy}
             >
               <button
                 type="button"
                 onClick={() => setVisibility("team")}
                 aria-pressed={visibility === "team"}
-                disabled={isPending}
+                disabled={isBusy}
                 className={`flex-1 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border text-sm font-medium disabled:cursor-not-allowed ${
                   visibility === "team"
                     ? "bg-[#0F172A] border-[#0F172A] text-white"
@@ -237,7 +252,7 @@ export default function EditBoardDialog({
                 type="button"
                 onClick={() => setVisibility("private")}
                 aria-pressed={visibility === "private"}
-                disabled={isPending}
+                disabled={isBusy}
                 className={`flex-1 flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg border text-sm font-medium disabled:cursor-not-allowed ${
                   visibility === "private"
                     ? "bg-[#0F172A] border-[#0F172A] text-white"
@@ -249,10 +264,20 @@ export default function EditBoardDialog({
               </button>
             </fieldset>
             <p id="board-visibility-help" className="text-xs text-[#64748B]">
-              This setting does not change board access. Manage access in the
-              board member settings.
+              {visibility === "team"
+                ? "Members of the selected team receive access. The previous team's inherited access ends. Direct board grants remain."
+                : "Inherited team access ends. Direct board grants remain, and you receive direct Owner access."}
             </p>
           </div>
+          {visibility === "team" && (
+            <BoardTeamSelect
+              value={teamId}
+              onChange={setTeamId}
+              currentTeamId={previous.currentTeamId}
+              disabled={isBusy}
+              onBusyChange={setCreatingTeam}
+            />
+          )}
         </div>
 
         {/* Footer */}
@@ -263,7 +288,7 @@ export default function EditBoardDialog({
               type="button"
               variant="outline"
               onClick={() => onOpenChange(false)}
-              disabled={isPending}
+              disabled={isBusy}
               className="rounded-lg border-[#E2E8F0] text-sm font-medium"
             >
               Discard
@@ -271,7 +296,12 @@ export default function EditBoardDialog({
             <Button
               type="button"
               onClick={handleSubmit}
-              disabled={isPending || !title.trim() || !!titleError}
+              disabled={
+                isBusy ||
+                !title.trim() ||
+                !!titleError ||
+                (visibility === "team" && !teamId)
+              }
               className="rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-sm font-medium px-4"
             >
               {isPending ? (

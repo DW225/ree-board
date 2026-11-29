@@ -21,20 +21,18 @@ export const addMember = (newMember: MemberSignal) => {
 
 export const removeMember = (memberId: Member["id"] | null) => {
   if (memberId === null) return;
-  membersSignal.value = membersSignal.value.flatMap((member) =>
-    member.id !== memberId
-      ? [member]
-      : member.teamRole === null
-        ? []
-        : [
-            {
-              ...member,
-              id: null,
-              directRole: null,
-              role: member.teamRole === "owner" ? Role.owner : Role.member,
-            },
-          ]
-  );
+  membersSignal.value = membersSignal.value.flatMap((member) => {
+    if (member.id !== memberId) return [member];
+    if (member.teamRole === null) return [];
+    return [
+      {
+        ...member,
+        id: null,
+        directRole: null,
+        role: member.teamRole === "owner" ? Role.owner : Role.member,
+      },
+    ];
+  });
 };
 
 export const updateMemberRole = (
@@ -42,20 +40,14 @@ export const updateMemberRole = (
   role: Member["role"]
 ) => {
   if (memberId === null) return;
-  membersSignal.value = membersSignal.value.map((member) =>
-    member.id === memberId
-      ? {
-          ...member,
-          directRole: role,
-          role:
-            member.teamRole === "owner"
-              ? Role.owner
-              : member.teamRole === "member" && role === Role.guest
-                ? Role.member
-                : role,
-        }
-      : member
-  );
+  membersSignal.value = membersSignal.value.map((member) => {
+    if (member.id !== memberId) return member;
+    let effectiveRole = role;
+    if (member.teamRole === "owner") effectiveRole = Role.owner;
+    else if (member.teamRole === "member" && role === Role.guest)
+      effectiveRole = Role.member;
+    return { ...member, directRole: role, role: effectiveRole };
+  });
 };
 
 // Legacy aliases still used by the board UI and local transport.

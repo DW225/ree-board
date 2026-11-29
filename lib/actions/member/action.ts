@@ -15,8 +15,7 @@ import {
 } from "@/lib/db/member";
 import { findUserByEmail } from "@/lib/db/user";
 import type { Board } from "@/lib/types/board";
-import type { NewMember } from "@/lib/types/member";
-import type { MemberSignal } from "@/lib/types/member";
+import type { NewMember, MemberSignal } from "@/lib/types/member";
 import type { User } from "@/lib/types/user";
 import { logger } from "@/lib/utils/logger";
 import { emailSchema } from "@/lib/utils/validation";

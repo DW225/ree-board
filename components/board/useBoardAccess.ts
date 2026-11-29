@@ -20,45 +20,64 @@ export function useBoardAccess(boardId: Board["id"], initialRole: Role) {
   const active = useRef(true);
   const pending = useRef<{
     boardId: Board["id"];
+    generation: number;
     promise: Promise<void>;
     invalidated: boolean;
   } | null>(null);
 
+  const applySnapshot = useCallback(
+    (snapshot: Awaited<ReturnType<typeof getBoardAccessAction>>) => {
+      if (snapshot === null) {
+        initializePostSignals([], []);
+        initializeMemberSignals([]);
+        setHasAccess(false);
+        toast.info("Your board access has ended.", {
+          id: "board-access-ended",
+        });
+        router.replace("/board");
+        return;
+      }
+      outage.current = false;
+      initializeMemberSignals(snapshot.members);
+      setRole(snapshot.role);
+      setRevision((value) => value + 1);
+      if (currentRole.current !== snapshot.role) {
+        currentRole.current = snapshot.role;
+        router.refresh();
+      }
+    },
+    [router]
+  );
+
   const refresh = useCallback((): Promise<void> => {
-    if (pending.current?.boardId === boardId) return pending.current.promise;
     const generation = epoch.current;
-    const request = { boardId, promise: Promise.resolve(), invalidated: false };
+    if (
+      pending.current?.boardId === boardId &&
+      pending.current.generation === generation
+    )
+      return pending.current.promise;
+    const request = {
+      boardId,
+      generation,
+      promise: Promise.resolve(),
+      invalidated: false,
+    };
     pending.current = request;
+    const isCurrentRequest = () =>
+      active.current && epoch.current === generation;
     request.promise = (async () => {
       try {
         for (;;) {
           request.invalidated = false;
           try {
             const snapshot = await getBoardAccessAction(boardId);
-            if (!active.current || epoch.current !== generation) return;
+            if (!isCurrentRequest()) return;
             // A committed mutation requires a read that starts after the write.
             if (request.invalidated) continue;
-            if (snapshot === null) {
-              initializePostSignals([], []);
-              initializeMemberSignals([]);
-              setHasAccess(false);
-              toast.info("Your board access has ended.", {
-                id: "board-access-ended",
-              });
-              router.replace("/board");
-              return;
-            }
-            outage.current = false;
-            initializeMemberSignals(snapshot.members);
-            setRole(snapshot.role);
-            setRevision((value) => value + 1);
-            if (currentRole.current !== snapshot.role) {
-              currentRole.current = snapshot.role;
-              router.refresh();
-            }
+            applySnapshot(snapshot);
             return;
           } catch {
-            if (!active.current || epoch.current !== generation) return;
+            if (!isCurrentRequest()) return;
             if (request.invalidated) continue;
             if (!outage.current)
               toast.error("Could not refresh board access. Please try again.");
@@ -71,10 +90,13 @@ export function useBoardAccess(boardId: Board["id"], initialRole: Role) {
       }
     })();
     return request.promise;
-  }, [boardId, router]);
+  }, [boardId, applySnapshot]);
 
   const refreshAfterMutation = useCallback((): Promise<void> => {
-    if (pending.current?.boardId === boardId) {
+    if (
+      pending.current?.boardId === boardId &&
+      pending.current.generation === epoch.current
+    ) {
       pending.current.invalidated = true;
     }
     return refresh();

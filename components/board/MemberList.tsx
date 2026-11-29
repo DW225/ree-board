@@ -12,8 +12,7 @@ import {
 import { Role, roleDisplayName } from "@/lib/constants/role";
 import { membersSignal } from "@/lib/signal/memberSignals";
 import type { User } from "@/lib/types/user";
-import type { Member } from "@/lib/types/member";
-import type { MemberSignal } from "@/lib/types/member";
+import type { Member, MemberSignal } from "@/lib/types/member";
 import { cn } from "@/lib/utils";
 import { useSignals } from "@preact/signals-react/runtime";
 import { Check, UserMinus } from "lucide-react";

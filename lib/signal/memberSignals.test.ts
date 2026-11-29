@@ -52,29 +52,35 @@ it("keeps member consumers in sync through initialization, addition, and removal
   expect(memberSignal.value).toEqual([owner]);
 });
 
-it("keeps one user and retains inherited access after a direct grant is removed or lowered", () => {
-  const member: MemberSignal = {
-    id: "direct",
-    userId: "user",
-    username: "User",
-    role: Role.owner,
-    directRole: Role.owner,
-    teamRole: "member",
-    teamId: "team",
-    teamName: "Product",
-  };
-  initializeMemberSignals([member]);
-  addMember(member);
-  expect(membersSignal.value).toHaveLength(1);
-  updateMemberRole("direct", Role.guest);
-  expect(membersSignal.value[0]).toMatchObject({
-    role: Role.member,
-    directRole: Role.guest,
-  });
-  removeMember("direct");
-  expect(membersSignal.value).toEqual([
-    { ...member, id: null, directRole: null, role: Role.member },
-  ]);
-  removeMember(null);
-  expect(membersSignal.value).toHaveLength(1);
-});
+it.each([
+  { teamRole: "member" as const, effectiveRole: Role.member },
+  { teamRole: "owner" as const, effectiveRole: Role.owner },
+])(
+  "retains inherited $teamRole access after a direct grant is removed or lowered",
+  ({ teamRole, effectiveRole }) => {
+    const member: MemberSignal = {
+      id: "direct",
+      userId: "user",
+      username: "User",
+      role: Role.owner,
+      directRole: Role.owner,
+      teamRole,
+      teamId: "team",
+      teamName: "Product",
+    };
+    initializeMemberSignals([member]);
+    addMember(member);
+    expect(membersSignal.value).toHaveLength(1);
+    updateMemberRole("direct", Role.guest);
+    expect(membersSignal.value[0]).toMatchObject({
+      role: effectiveRole,
+      directRole: Role.guest,
+    });
+    removeMember("direct");
+    expect(membersSignal.value).toEqual([
+      { ...member, id: null, directRole: null, role: effectiveRole },
+    ]);
+    removeMember(null);
+    expect(membersSignal.value).toHaveLength(1);
+  }
+);

@@ -17,6 +17,8 @@ interface MigrationEntry {
 }
 let directory: string;
 let client: ReturnType<typeof createClient>;
+let cleanupDirectory: string | undefined;
+let cleanupClient: ReturnType<typeof createClient> | undefined;
 let db: ReturnType<typeof drizzle>;
 let journal: { entries: MigrationEntry[] };
 async function migrateCurrent() {
@@ -32,9 +34,13 @@ const childState = async () =>
   );
 
 beforeEach(async () => {
+  cleanupDirectory = undefined;
+  cleanupClient = undefined;
   directory = mkdtempSync(join(tmpdir(), "ree-team-migration-"));
+  cleanupDirectory = directory;
   cpSync(join(process.cwd(), "drizzle"), directory, { recursive: true });
   client = createClient({ url: `file:${join(directory, "test.db")}` });
+  cleanupClient = client;
   db = drizzle(client);
   journal = JSON.parse(
     readFileSync(join(process.cwd(), "drizzle/meta/_journal.json"), "utf8")
@@ -65,8 +71,13 @@ beforeEach(async () => {
   `);
 });
 afterEach(() => {
-  client.close();
-  rmSync(directory, { recursive: true, force: true });
+  try {
+    cleanupClient?.close();
+  } finally {
+    if (cleanupDirectory) {
+      rmSync(cleanupDirectory, { recursive: true, force: true });
+    }
+  }
 });
 
 it("converts recipient invitations into expired links while preserving their identity and creator", async () => {
@@ -225,6 +236,14 @@ it.each([
     const before = (await client.execute("SELECT * FROM board ORDER BY id"))
       .rows;
     const children = await childState();
+    const invitations = (
+      await client.execute("SELECT * FROM team_invitation ORDER BY id")
+    ).rows;
+    const history = (
+      await client.execute(
+        "SELECT * FROM __drizzle_migrations ORDER BY created_at"
+      )
+    ).rows;
     await expect(migrateCurrent()).rejects.toThrow(
       /board_visibility_preflight/
     );
@@ -232,9 +251,62 @@ it.each([
       (await client.execute("SELECT * FROM board ORDER BY id")).rows
     ).toEqual(before);
     expect(await childState()).toEqual(children);
+    expect(
+      (await client.execute("SELECT * FROM team_invitation ORDER BY id")).rows
+    ).toEqual(invitations);
+    expect(
+      (await client.execute("PRAGMA table_info(team_invitation)")).rows.map(
+        ({ name }) => name
+      )
+    ).toContain("email");
+    expect(
+      (
+        await client.execute(
+          "SELECT * FROM __drizzle_migrations ORDER BY created_at"
+        )
+      ).rows
+    ).toEqual(history);
     expect((await client.execute("PRAGMA foreign_keys")).rows).toEqual([
       { foreign_keys: 1 },
     ]);
+
+    await client.execute(
+      "UPDATE board SET visibility = 'team', team_id = 'legacy-team' WHERE id = 'legacy-board'"
+    );
+    await migrateCurrent();
+    expect(
+      (
+        await client.execute(
+          "SELECT id, visibility, team_id FROM board ORDER BY id"
+        )
+      ).rows
+    ).toEqual([
+      { id: "legacy-board", visibility: "team", team_id: "legacy-team" },
+      { id: "legacy-label", visibility: "private", team_id: null },
+    ]);
+    expect(await childState()).toEqual(children);
+    expect(
+      (await client.execute("SELECT * FROM team_invitation ORDER BY id")).rows
+    ).toEqual(
+      invitations.map(
+        ({ id, team_id, token_hash, invited_by, created_at }) => ({
+          id,
+          team_id,
+          token_hash,
+          invited_by,
+          expires_at: 0,
+          created_at,
+        })
+      )
+    );
+    expect(
+      (
+        await client.execute(
+          "SELECT * FROM __drizzle_migrations ORDER BY created_at"
+        )
+      ).rows
+    ).toHaveLength(journal.entries.length);
+    expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
   }
 );
 

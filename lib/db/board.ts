@@ -10,6 +10,7 @@ import {
   checkMemberRole,
   effectiveBoardAccessQuery,
   fetchEffectiveBoardMembers,
+  newMemberRows,
 } from "./member";
 import { requireRegisteredTeamUser, requireTeamOwner } from "./team";
 
@@ -88,27 +89,35 @@ export async function createBoard(
       });
     }
 
-    for (const email of recipientEmails) {
-      const [recipient] = await tx
+    if (recipientEmails.length > 0) {
+      const recipients = await tx
         .select({ id: userTable.id })
         .from(userTable)
-        .where(eq(userTable.email, email))
-        .limit(1);
-      if (recipient) {
-        await tx.insert(memberTable).values({
-          id: nanoid(),
-          userId: recipient.id,
-          boardId: board.id,
-          role: Role.member,
-        });
-      }
+        .where(
+          and(
+            ne(userTable.id, userID),
+            sql`${userTable.email} IN (SELECT value FROM json_each(${JSON.stringify(recipientEmails)}))`
+          )
+        )
+        .orderBy(userTable.id);
+      await tx.insert(memberTable).select(
+        newMemberRows(
+          tx,
+          recipients.map((recipient) => ({
+            id: nanoid(),
+            userId: recipient.id,
+            boardId: board.id,
+            role: Role.member,
+          }))
+        )
+      );
     }
 
     return board.id;
   });
 }
 
-export async function deleteBoard(
+export function deleteBoard(
   boardId: Board["id"],
   userId: User["id"],
   sessionIsGuest = false
@@ -131,7 +140,7 @@ export async function deleteBoard(
   });
 }
 
-export async function updateBoard(
+export function updateBoard(
   boardId: Board["id"],
   updates: Partial<
     Pick<Board, "title" | "state" | "description" | "visibility" | "teamId">

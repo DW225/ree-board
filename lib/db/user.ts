@@ -115,7 +115,7 @@ export async function createUser(user: NewUser) {
  *
  * @param userID - The local user ID to delete
  */
-export const deleteUser = async (userID: User["id"]) => {
+export const deleteUser = (userID: User["id"]) => {
   return db.transaction(async (trx) => {
     const otherOwner = alias(teamMemberTable, "remaining_team_owner");
     const [soleOwnership] = await trx

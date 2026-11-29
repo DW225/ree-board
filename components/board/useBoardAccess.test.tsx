@@ -33,6 +33,7 @@ jest.mock("react", () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(getBoardAccessAction).mockReset();
   jest.useFakeTimers();
   mockEffects = [];
   mockRefs = [];
@@ -172,6 +173,49 @@ it("does not apply the previous board's response after navigation", async () => 
   await pending;
   expect(mockRouter.replace).not.toHaveBeenCalled();
   expect(postsSignal.value[0].content).toBe("Keep draft");
+});
+
+it("reads current access after returning to a board with an old request pending", async () => {
+  let resolveOld: (
+    value: Awaited<ReturnType<typeof getBoardAccessAction>>
+  ) => void = () => {};
+  const member = {
+    id: "new-direct",
+    userId: "new-user",
+    username: "New user",
+    role: Role.member,
+    directRole: Role.member,
+    teamRole: null,
+    teamId: null,
+    teamName: null,
+  } as const;
+  jest
+    .mocked(getBoardAccessAction)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        })
+    )
+    .mockResolvedValueOnce({ role: Role.owner, members: [member] });
+
+  const firstVisit = mount("board-a");
+  const leaveFirstVisit = mockEffects.at(-1)?.();
+  const oldRequest = firstVisit.refresh();
+  if (typeof leaveFirstVisit === "function") leaveFirstVisit();
+  mount("board-b");
+  const leaveOtherBoard = mockEffects.at(-1)?.();
+  if (typeof leaveOtherBoard === "function") leaveOtherBoard();
+  const currentVisit = mount("board-a");
+  mockEffects.at(-1)?.();
+
+  const reconciliation = currentVisit.refreshAfterMutation();
+  resolveOld(null);
+  await Promise.all([oldRequest, reconciliation]);
+
+  expect(membersSignal.value).toEqual([member]);
+  expect(postsSignal.value[0].content).toBe("Keep draft");
+  expect(mockRouter.replace).not.toHaveBeenCalled();
 });
 
 it.each(["response", "failure"])(

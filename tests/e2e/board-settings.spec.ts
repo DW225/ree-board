@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Route } from "@playwright/test";
+import type { Board } from "@/lib/types/board";
 
 test.beforeEach(async ({ page }) => {
   // Mock action endpoints are unavailable in live runs; tests/e2e/local covers real services.
@@ -12,6 +13,9 @@ test.beforeEach(async ({ page }) => {
       ? route.continue()
       : route.abort("blockedbyclient")
   );
+  await page.route("**/mock/owned-teams", (route) =>
+    route.fulfill({ json: [{ id: "owned-team", name: "Product" }] })
+  );
 });
 
 for (const view of ["grid", "list"]) {
@@ -23,6 +27,7 @@ for (const view of ["grid", "list"]) {
       title: "Saved board",
       description: "Saved notes",
       visibility: "private",
+      teamId: null as Board["teamId"],
     };
     await page.route("**/mock/board-settings", (route) => {
       const details = route.request().postDataJSON();
@@ -33,7 +38,6 @@ for (const view of ["grid", "list"]) {
         json: {
           ...stored,
           id: details.boardId,
-          teamId: null,
           updatedAt: "2026-10-13T00:00:00Z",
         },
       });
@@ -64,11 +68,18 @@ for (const view of ["grid", "list"]) {
     await open();
     await expect(description).toHaveValue("Updated notes\nNext steps");
     await dialog.getByRole("button", { name: "Team", exact: true }).click();
+    await expect(save).toBeDisabled();
+    await expect(
+      dialog.getByRole("combobox", { name: "Team", exact: true })
+    ).toHaveAttribute("aria-required", "true");
+    await dialog.getByRole("combobox", { name: "Team", exact: true }).click();
+    await page.getByRole("option", { name: "Product", exact: true }).click();
     await save.click();
     await expect(dialog).toBeHidden();
     expect(requests[1]).toEqual({
       boardId: "board-settings-test01",
       visibility: "team",
+      teamId: "owned-team",
     });
     await open();
     await expect(description).toHaveValue("Saved by another owner");
@@ -113,6 +124,8 @@ test("pending settings prevent repeat submits and keep the draft after failure f
   await title.fill("Updated board");
   await description.fill("Draft notes");
   await dialog.getByRole("button", { name: "Team", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Team", exact: true }).click();
+  await page.getByRole("option", { name: "Product", exact: true }).click();
   await dialog.getByRole("button", { name: "Save Changes" }).click();
   const request = await pending.promise;
   await expect(title).toBeDisabled();
@@ -153,7 +166,7 @@ test("pending settings prevent repeat submits and keep the draft after failure f
         title: "Updated board",
         description: "Draft notes",
         visibility: "team",
-        teamId: null,
+        teamId: "owned-team",
         updatedAt: "2026-10-13T00:00:00Z",
       },
     })
@@ -221,7 +234,7 @@ for (const view of ["grid", "list"]) {
 test("creation defaults to private and retains an explicit team choice on failure", async ({
   page,
 }) => {
-  const requests: { visibility: string }[] = [];
+  const requests: Pick<Board, "visibility" | "teamId">[] = [];
   const pending = Promise.withResolvers<Route>();
   await page.route("**/mock/create-board", (route) => {
     requests.push(route.request().postDataJSON());
@@ -252,7 +265,7 @@ test("creation defaults to private and retains an explicit team choice on failur
   await title.fill("New private board");
   await submit.click();
   await expect(dialog).toBeHidden();
-  expect(requests[0].visibility).toBe("private");
+  expect(requests[0]).toMatchObject({ visibility: "private", teamId: null });
   await open.click();
   await dialog.getByText("Team", { exact: true }).click();
   await expect(teamOption).toBeChecked();
@@ -261,6 +274,9 @@ test("creation defaults to private and retains an explicit team choice on failur
   await expect(privateOption).toBeChecked();
   await title.fill("New team board");
   await dialog.getByText("Team", { exact: true }).click();
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Team", exact: true }).click();
+  await page.getByRole("option", { name: "Product", exact: true }).click();
   await submit.click();
   const request = await pending.promise;
   await expect(teamOption).toBeDisabled();
@@ -277,5 +293,160 @@ test("creation defaults to private and retains an explicit team choice on failur
   await expect(title).toHaveValue("New team board");
   await submit.click();
   await expect(dialog).toBeHidden();
-  expect(requests[2].visibility).toBe("team");
+  expect(requests[2]).toMatchObject({
+    visibility: "team",
+    teamId: "owned-team",
+  });
 });
+
+test("creates a team from an empty selector without losing the board draft", async ({
+  page,
+}) => {
+  await page.route("**/mock/owned-teams", (route) =>
+    route.fulfill({ json: [] })
+  );
+  await page.route("**/mock/create-team", (route) =>
+    route.fulfill({ json: { id: "new-team" } })
+  );
+  const boards: unknown[] = [];
+  await page.route("**/mock/create-board", (route) => {
+    boards.push(route.request().postDataJSON());
+    return route.fulfill({ body: "OK" });
+  });
+  await page.goto("/board/mock?review=board-settings");
+  await page.getByRole("button", { name: /Create new board/ }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Create Board",
+    exact: true,
+  });
+  await dialog.getByLabel("Board Name").fill("Keep this draft");
+  await dialog.getByText("Team", { exact: true }).click();
+  await dialog
+    .getByRole("button", { name: "Create team", exact: true })
+    .click();
+  await dialog
+    .getByRole("textbox", { name: "Team name", exact: true })
+    .fill("Discard name");
+  await dialog.getByRole("button", { name: "Cancel team creation" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Create team", exact: true })
+  ).toBeFocused();
+  await expect(dialog.getByLabel("Board Name")).toHaveValue("Keep this draft");
+  await dialog
+    .getByRole("button", { name: "Create team", exact: true })
+    .click();
+  await dialog
+    .getByRole("textbox", { name: "Team name", exact: true })
+    .fill("New team");
+  await dialog.getByRole("button", { name: "Save team", exact: true }).click();
+  await expect(
+    dialog.getByRole("combobox", { name: "Team", exact: true })
+  ).toContainText("New team");
+  await expect(dialog.getByLabel("Board Name")).toHaveValue("Keep this draft");
+  await dialog
+    .getByRole("button", { name: "Create Board", exact: true })
+    .click();
+  await expect(dialog).toBeHidden();
+  expect(boards).toEqual([
+    expect.objectContaining({
+      title: "Keep this draft",
+      visibility: "team",
+      teamId: "new-team",
+    }),
+  ]);
+});
+
+test("reports selector loading failure and retries without losing input", async ({
+  page,
+}) => {
+  let attempts = 0;
+  await page.route("**/mock/owned-teams", (route) =>
+    ++attempts === 1
+      ? route.fulfill({ status: 500 })
+      : route.fulfill({ json: [{ id: "owned-team", name: "Product" }] })
+  );
+  await page.goto("/board/mock?review=board-settings");
+  await page.getByRole("button", { name: /Create new board/ }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Create Board",
+    exact: true,
+  });
+  await dialog.getByLabel("Board Name").fill("Retained after retry");
+  await dialog.getByText("Team", { exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not load teams");
+  await dialog.getByRole("button", { name: "Retry teams" }).click();
+  await expect(
+    dialog.getByRole("combobox", { name: "Team", exact: true })
+  ).toBeFocused();
+  await dialog.getByRole("combobox", { name: "Team", exact: true }).click();
+  await expect(
+    page.getByRole("option", { name: "Product", exact: true })
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByLabel("Board Name")).toHaveValue(
+    "Retained after retry"
+  );
+});
+
+test("keeps the current team understandable when a direct Owner edits details without a destination team", async ({
+  page,
+}) => {
+  await page.route("**/mock/owned-teams", (route) =>
+    route.fulfill({ json: [] })
+  );
+  const requests: unknown[] = [];
+  await page.route("**/mock/board-settings", (route) => {
+    const details = route.request().postDataJSON();
+    requests.push(details);
+    return route.fulfill({
+      json: {
+        ...details,
+        id: details.boardId,
+        visibility: "team",
+        teamId: "current-team",
+      },
+    });
+  });
+  await page.goto("/board/mock?review=board-settings&current-team");
+  await page.getByRole("button", { name: "Board actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit Board" });
+  await expect(
+    dialog.getByRole("combobox", { name: "Team", exact: true })
+  ).toContainText("Current team (unchanged)");
+  await dialog.getByLabel("Board Name").fill("Direct owner edit");
+  await dialog.getByRole("button", { name: "Save Changes" }).click();
+  await expect(dialog).toBeHidden();
+  expect(requests).toEqual([
+    { boardId: "board-settings-test01", title: "Direct owner edit" },
+  ]);
+});
+
+for (const view of ["grid", "list"]) {
+  test(`${view}: changing a team board to private clears its team in the same update`, async ({
+    page,
+  }) => {
+    const requests: unknown[] = [];
+    await page.route("**/mock/board-settings", (route) => {
+      const details = route.request().postDataJSON();
+      requests.push(details);
+      return route.fulfill({ json: { ...details, id: details.boardId } });
+    });
+    await page.goto(
+      `/board/mock?review=board-settings&current-team&view=${view}`
+    );
+    await page.getByRole("button", { name: "Board actions" }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit Board" });
+    await dialog.getByRole("button", { name: "Private", exact: true }).click();
+    await dialog.getByRole("button", { name: "Save Changes" }).click();
+    await expect(dialog).toBeHidden();
+    expect(requests).toEqual([
+      {
+        boardId: "board-settings-test01",
+        visibility: "private",
+        teamId: null,
+      },
+    ]);
+  });
+}
