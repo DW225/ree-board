@@ -399,3 +399,26 @@ test("member role controls keep the saved role after failure and allow retry", a
   await expect(role).toBeEnabled();
   await expect(role).toHaveText("Owner");
 });
+
+test("roster refresh preserves surviving focus and hands off a removed direct control", async ({
+  page,
+}) => {
+  await page.goto("/board/mock?review=member-roles&access-refresh");
+  await page.getByRole("button", { name: "View board members" }).click();
+  const role = page.getByRole("combobox", {
+    name: "Direct role for Alex",
+    exact: true,
+  });
+  await role.focus();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("e2e-roster-unchanged"))
+  );
+  await expect(role).toBeFocused();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("e2e-roster-inherited"))
+  );
+  await expect(role).toHaveCount(0);
+  await expect(
+    page.getByPlaceholder("Search Members", { exact: true })
+  ).toBeFocused();
+});

@@ -543,7 +543,7 @@ test("real email resend, single-use OTP, recovery, refresh and sign-out", async 
     .click();
   await expect(logoutPage).toHaveURL(`${run.appOrigin}/`);
   await logoutPage.goto("/board");
-  await expect(logoutPage).toHaveURL(`${run.appOrigin}/?redirect=%2Fboard`);
+  await expect(logoutPage).toHaveURL(`${run.appOrigin}/?next=%2Fboard`);
 });
 
 test("anonymous invite uses local CAPTCHA and server actions still reject guest writes", async ({

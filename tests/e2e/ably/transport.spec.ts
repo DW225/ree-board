@@ -3,7 +3,12 @@ import { Realtime } from "ably";
 import type { TokenRequest } from "ably";
 import { z } from "zod";
 import { test, expect } from "../local/fixtures";
-import { signUp, createBoard } from "../local/helpers";
+import {
+  signUp,
+  createBoard,
+  createTeam,
+  teamInvitation,
+} from "../local/helpers";
 
 const requestSchema = z.object({
   keyName: z.string(),
@@ -13,6 +18,88 @@ const requestSchema = z.object({
   nonce: z.string(),
   mac: z.string(),
   capability: z.string(),
+});
+
+test("real Ably inherited team access is subscribe-only and ends at issued-token expiry", async ({
+  page,
+  sessions,
+}) => {
+  test.setTimeout(180_000);
+  await signUp(page);
+  const teamPath = await createTeam(page, `Ably inherited ${randomUUID()}`);
+  const invitation = await teamInvitation(page, teamPath);
+  const memberPage = await (await sessions()).newPage();
+  const member = await signUp(memberPage);
+  await memberPage.goto(invitation);
+  await memberPage
+    .getByRole("button", { name: "Join team", exact: true })
+    .click();
+  await expect
+    .poll(() => new URL(memberPage.url()).pathname === teamPath)
+    .toBe(true);
+  await page.goto(teamPath);
+  const board = await createBoard(page, `Inherited transport ${randomUUID()}`);
+  const boardId = board.split("/").at(-1)!;
+  const other = await createTeam(page, `Other Ably team ${randomUUID()}`);
+  const otherBoard = await createBoard(
+    page,
+    `Cross-team transport ${randomUUID()}`
+  );
+  const otherBoardId = otherBoard.split("/").at(-1)!;
+  expect(other !== teamPath).toBe(true);
+  await memberPage.goto(board);
+  async function token(): Promise<TokenRequest> {
+    const response = await memberPage.context().request.post("/api/ably/token");
+    if (!response.ok()) throw new Error("Inherited token request denied");
+    const value = requestSchema.parse(await response.json());
+    expect(value.keyName).toBe(process.env.ABLY_E2E_KEY_ID);
+    expect(value.ttl).toBe(60_000);
+    expect(JSON.parse(value.capability)).toEqual({
+      [`board:${boardId}`]: ["subscribe"],
+    });
+    return value;
+  }
+  const client = new Realtime({
+    autoConnect: false,
+    logLevel: 0,
+    authCallback: (_, callback) => {
+      token().then(
+        (value) => callback(null, value),
+        () => callback("Inherited token denied", null)
+      );
+    },
+  });
+  try {
+    client.connect();
+    const channel = client.channels.get(`board:${boardId}`);
+    await channel.attach();
+    await expect(channel.publish("untrusted", "denied")).rejects.toBeDefined();
+    await expect(
+      client.channels.get(`board:${otherBoardId}`).attach()
+    ).rejects.toBeDefined();
+    const renewed = await client.auth.authorize();
+    expect(JSON.parse(renewed.capability!)).toEqual({
+      [`board:${boardId}`]: ["subscribe"],
+    });
+    await page.goto(`${teamPath}?view=members`);
+    await page
+      .getByRole("button", { name: `Remove ${member.name}`, exact: true })
+      .last()
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Confirm removal" })
+      .click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    expect(
+      (await memberPage.context().request.post("/api/ably/token")).status()
+    ).toBe(403);
+    await expect
+      .poll(() => client.connection.state, { timeout: 75_000 })
+      .toMatch(/failed|suspended|disconnected/);
+  } finally {
+    client.close();
+  }
 });
 
 test("real Ably tokens restrict capabilities and renew membership on reconnect", async ({

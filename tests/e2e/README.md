@@ -12,7 +12,7 @@ pnpm test:e2e:local --slot 0
 
 The first run downloads pinned images and prepares the Linux browser image. Runtime starts only after preparation. The supervisor starts the local Supabase stack on a temporary bootstrap network, then moves only its owned containers to an internal network with no host gateway. It preserves generated gateway certificates, database keys, volumes, and DNS aliases. All services, Node, and Chromium must pass external-connection denial checks before the app runs. The browser check uses no request interception. Normal test contexts also reject unexpected requests.
 
-Each run gets fresh storage, replays all migrations in the journal, builds the app with its local public settings, runs the three browser journeys, and removes its owned resources. The same command is configured in `.github/workflows/local-e2e.yml`. CI execution still requires a pushed branch.
+Each run gets fresh storage, replays all migrations in the journal, builds the app with its local public settings, runs the configured local browser cases, and removes its owned resources. The same command is configured in `.github/workflows/local-e2e.yml`. CI execution still requires a pushed branch.
 
 For manual agent browser work, use the host profile:
 
@@ -32,7 +32,7 @@ Use one worktree and slot per concurrent agent. Each checkout has one atomic loc
 
 For host slot 0, the app is `http://localhost:35000` and Mailpit is `http://127.0.0.1:35004`. Use the printed URLs for other slots. Addresses such as `alice@ree-board.test` require no external inbox. Auth sends real messages to local Mailpit; SMTP forwarding is not configured. The isolated profile uses internal service DNS and publishes no service ports.
 
-Three focused journeys cover:
+The original service journeys cover:
 
 - Confirmation, password and OTP login, resend, wrong/used codes, recovery, password replacement, session refresh, sign-out, and visible mail failure. The isolated profile sets a 30-second server OTP lifetime to check expiry with the real Auth clock; the interactive profile keeps one hour. The isolated profile also uses a two-minute JWT lifetime and checks the app's cookie refresh after real token expiry with the browser page closed.
 - Board/post persistence, editing, votes, task assignment/status, deletion, two-session delivery, a separate board, owner-only access, membership revocation, database stop/restart, notification loss, and recovery of changes saved during a stream disconnect without clearing an open draft. SQL checks distinguish failed writes from saved data whose notification failed.
@@ -50,11 +50,28 @@ pnpm test:e2e:ably --slot 2
 
 The CAPTCHA command runs pass, reject, and used-token scenarios with Cloudflare's official public dummy keys. Local Auth performs the real server verification. It tests signup, password login, OTP send/resend, and anonymous entry. Cloudflare network access is required. Known dummy site keys and local modes are rejected in deployed builds.
 
-The Ably command requires `ABLY_E2E_API_KEY` and the approved `ABLY_E2E_KEY_ID` (`appId.keyId`). It refuses a missing or mismatched key and never uses `ABLY_API_KEY` as a fallback. Use a dedicated test app with no production integrations. The suite uses the real token route and SDK for subscribe-only access, cross-board denial, renewal, reconnect, and membership revocation. It remains unverified until a dedicated test key is supplied.
+The Ably command requires `ABLY_E2E_API_KEY` and the approved `ABLY_E2E_KEY_ID` (`appId.keyId`). It refuses a missing or mismatched key and never uses `ABLY_API_KEY` as a fallback. Use a dedicated test app with no production integrations. The suite is designed to check direct and inherited subscribe-only access, cross-board and cross-team denial, renewal, reconnect, and removal at issued-token expiry through the real token route and SDK. It remains unverified until a dedicated test key is supplied.
 
 Local relay success does not prove Ably service behavior. The offline CAPTCHA fixture does not prove Cloudflare verification. Hosted Auth settings, external email delivery, and Turso Cloud replication are outside these local checks. Two final isolated runs passed all three journeys, including real expired-cookie refresh. Separate worktree checks also passed for login, reload, logout, reset, and stop isolation. All three Turnstile scenarios passed. Current evidence and the remaining dedicated-Ably check are in the [implementation plan](../../docs/superpowers/plans/2026-09-14-local-e2e-environment.md).
 
 The existing mock and manually configured browser suites retain their commands below and do not load these local specs.
+
+## Team verification — 2026-11-28
+
+The latest default isolated slot-0 run passed all 12 cases in 4.3 minutes from runtime checkpoint `189bab7`. It built the production app, blocked runtime external access, replayed all 12 journal migrations, checked repeated replay and foreign keys, and removed its owned containers, networks and volumes. The run ID is `run-c15ca7ae-0b47-4df0-9517-b264e97422b2`. An earlier 12/12 result belongs to `4324d7e`; it does not cover the later review fixes.
+
+The six team cases cover real signed-out invitation entry, signup/password/email-code return, explicit registered Join, temporary guest upgrade, owner/member denials with fresh rejected values and SQL no-write checks, role changes, direct versus inherited access, active and archived boards, both deletion modes, board-link retention/cascade, and readable production stale-preview errors with consent retained. Inline creation covers a failed request, retry, progress outside busy content, pending Escape/outside dismissal, and focus return. The existing board invitation and auth/session journeys also pass.
+
+Lint, TypeScript and all 66 Jest suites / 798 tests passed. Authentication runs outside team expected-error conversion; representative create/Join regressions preserve the exact authentication redirect and prove no database transaction starts. The changed team caller mock cases passed in Chromium. The new roster focus case passed in Chromium, Firefox and WebKit. Desktop and narrow-screen screenshots were inspected; keyboard checks reached the short dialog footers. These bundled-browser checks do not certify minimum browser versions, physical mobile keyboards, or real screen-reader speech. Settled focus checks wait for the destination H1, board-list-ready status and two frames. Join and confirmed access loss focus the destination H1; one native Tab reaches a control in the main content. The real same-Team rename refresh preserves focus on its connected saved-status output. Only tag/heading/inside-main metadata was read, not speech.
+
+The signup fixture uses a unique email prefix for its name. The existing DAL reads auth metadata `name`, then the email prefix; signup currently writes `full_name`. That pre-existing metadata mismatch was not changed to repair a selector.
+
+Before release:
+
+- Verify hosted Auth confirmation-template and redirect parity with the canonical callback contract in the [team specification](../../docs/superpowers/specs/2026-11-27-team-feature-design.md). Only local template/mail behavior was tested. Hosted configuration was not inspected or changed.
+- Run the dedicated Ably suite with approved test-app credentials. Its inherited-access case is added but remains unavailable here. Local relay success is not Ably service evidence.
+- Use the normal production migration process, including actual migration-history and inconsistent-data preflight. No production migration was applied. Local SQLite results do not prove remote Turso concurrency or replication.
+- Local implementation and final scoped reviews are complete. The local result does not certify hosted Auth, external email delivery, or assistive-technology speech.
 
 ---
 
