@@ -697,7 +697,7 @@ for (const mode of ["personal", "delete"] as const) {
     sessions,
   }, info) => {
     test.setTimeout(180_000);
-    await signUp(page);
+    const deletingOwner = await signUp(page);
     const name = `Lifecycle ${randomUUID()}`;
     const path = await createTeam(page, name);
     const teamId = path.split("/").at(-1)!;
@@ -731,9 +731,24 @@ for (const mode of ["personal", "delete"] as const) {
     );
     await page.keyboard.press("Escape");
     await addDirect(page, member.email);
-    await page.goto(path);
+    const otherOwnerPage = await (await sessions()).newPage();
+    const otherOwner = await signUp(otherOwnerPage);
+    await otherOwnerPage.goto(invitation);
+    await otherOwnerPage
+      .getByRole("button", { name: "Join team", exact: true })
+      .click();
+    await expect.poll(() => new URL(otherOwnerPage.url()).pathname).toBe(path);
+    await page.goto(`${path}?view=members`);
+    const otherOwnerRole = page.getByRole("combobox", {
+      name: `Role for ${otherOwner.name}`,
+      exact: true,
+    });
+    await otherOwnerRole.click();
+    await page.getByRole("option", { name: "Owner", exact: true }).click();
+    await expect(otherOwnerRole).toHaveText("Owner");
+    await otherOwnerPage.goto(path);
     const inherited = await createBoard(
-      page,
+      otherOwnerPage,
       `Lifecycle archived ${randomUUID()}`
     );
     const sql = createSqlClient({ url: run.libsqlOrigin });
@@ -745,6 +760,20 @@ for (const mode of ["personal", "delete"] as const) {
           args: [member.email],
         })
       ).rows[0].id;
+      const deletingOwnerId = (
+        await sql.execute({
+          sql: "SELECT id FROM user WHERE email = ?",
+          args: [deletingOwner.email],
+        })
+      ).rows[0].id;
+      expect(
+        (
+          await sql.execute({
+            sql: "SELECT user_id, role FROM member WHERE board_id = ? AND user_id = ?",
+            args: [ids[1], deletingOwnerId],
+          })
+        ).rows
+      ).toHaveLength(0);
       await sql.execute({
         sql: "UPDATE board SET state = ? WHERE id = ?",
         args: [BoardState.archived, ids[1]],
@@ -902,11 +931,17 @@ for (const mode of ["personal", "delete"] as const) {
         expect(
           (
             await sql.execute({
-              sql: "SELECT board_id FROM member WHERE board_id IN (?, ?) AND role = ?",
-              args: [...ids, Role.owner],
+              sql: "SELECT board_id, user_id, role FROM member WHERE board_id IN (?, ?) AND user_id = ? ORDER BY board_id",
+              args: [...ids, deletingOwnerId],
             })
           ).rows
-        ).toHaveLength(2);
+        ).toEqual(
+          ids.toSorted().map((boardId) => ({
+            board_id: boardId,
+            user_id: deletingOwnerId,
+            role: Role.owner,
+          }))
+        );
         await memberPage.goto(board);
         await expect(
           memberPage.getByText(content, { exact: true })

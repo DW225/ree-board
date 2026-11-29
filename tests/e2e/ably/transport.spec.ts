@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Realtime } from "ably";
+import { ErrorInfo, Realtime } from "ably";
 import type { TokenRequest } from "ably";
 import { z } from "zod";
 import { test, expect } from "../local/fixtures";
@@ -19,6 +19,31 @@ const requestSchema = z.object({
   mac: z.string(),
   capability: z.string(),
 });
+
+async function expectAuthorizationFailureAtExpiry(
+  client: Realtime,
+  expires: number
+) {
+  // Use Ably's clock and retain the client until its issued token has expired.
+  await expect
+    .poll(() => client.time(), { timeout: 75_000, intervals: [1_000, 5_000] })
+    .toBeGreaterThanOrEqual(expires);
+  await expect
+    .poll(() => client.connection.state, { timeout: 15_000 })
+    .toBe("failed");
+  const reason = client.connection.errorReason;
+  expect({
+    code: reason?.code,
+    statusCode: reason?.statusCode,
+    causeCode: reason?.cause?.code,
+    causeStatusCode: reason?.cause?.statusCode,
+  }).toEqual({
+    code: 80019,
+    statusCode: 403,
+    causeCode: 40300,
+    causeStatusCode: 403,
+  });
+}
 
 test("real Ably inherited team access is subscribe-only and ends at issued-token expiry", async ({
   page,
@@ -48,7 +73,9 @@ test("real Ably inherited team access is subscribe-only and ends at issued-token
   await memberPage.goto(board);
   async function token(): Promise<TokenRequest> {
     const response = await memberPage.context().request.post("/api/ably/token");
-    if (!response.ok()) throw new Error("Inherited token request denied");
+    if (response.status() === 403)
+      throw new ErrorInfo("Inherited token request denied", 40300, 403);
+    if (!response.ok()) throw new Error("Inherited token request failed");
     const value = requestSchema.parse(await response.json());
     expect(value.keyName).toBe(process.env.ABLY_E2E_KEY_ID);
     expect(value.ttl).toBe(60_000);
@@ -63,7 +90,13 @@ test("real Ably inherited team access is subscribe-only and ends at issued-token
     authCallback: (_, callback) => {
       token().then(
         (value) => callback(null, value),
-        () => callback("Inherited token denied", null)
+        (error: unknown) =>
+          callback(
+            error instanceof ErrorInfo
+              ? error
+              : "Inherited token request failed",
+            null
+          )
       );
     },
   });
@@ -92,9 +125,7 @@ test("real Ably inherited team access is subscribe-only and ends at issued-token
     expect(
       (await memberPage.context().request.post("/api/ably/token")).status()
     ).toBe(403);
-    await expect
-      .poll(() => client.connection.state, { timeout: 75_000 })
-      .toMatch(/failed|suspended|disconnected/);
+    await expectAuthorizationFailureAtExpiry(client, renewed.expires);
   } finally {
     client.close();
   }
@@ -126,7 +157,9 @@ test("real Ably tokens restrict capabilities and renew membership on reconnect",
 
   async function token(): Promise<TokenRequest> {
     const response = await memberContext.request.post("/api/ably/token");
-    if (!response.ok()) throw new Error("Local token route denied access");
+    if (response.status() === 403)
+      throw new ErrorInfo("Local token route denied access", 40300, 403);
+    if (!response.ok()) throw new Error("Local token request failed");
     const request = requestSchema.parse(await response.json());
     expect(request.keyName).toBe(process.env.ABLY_E2E_KEY_ID);
     expect(request.ttl).toBe(60_000);
@@ -139,7 +172,11 @@ test("real Ably tokens restrict capabilities and renew membership on reconnect",
     authCallback: (_, callback) => {
       token().then(
         (value) => callback(null, value),
-        () => callback("Token request denied", null)
+        (error: unknown) =>
+          callback(
+            error instanceof ErrorInfo ? error : "Token request failed",
+            null
+          )
       );
     },
     autoConnect: false,
@@ -181,6 +218,7 @@ test("real Ably tokens restrict capabilities and renew membership on reconnect",
     await expect
       .poll(() => received.filter((value) => value.includes(after)))
       .toHaveLength(1);
+    const beforeRemoval = await client.auth.authorize();
 
     await page.getByRole("button", { name: "View board members" }).click();
     await page.getByPlaceholder("Search Members").fill(member.name);
@@ -196,9 +234,7 @@ test("real Ably tokens restrict capabilities and renew membership on reconnect",
     expect((await memberContext.request.post("/api/ably/token")).status()).toBe(
       403
     );
-    await expect
-      .poll(() => client.connection.state, { timeout: 75_000 })
-      .toMatch(/failed|suspended|disconnected/);
+    await expectAuthorizationFailureAtExpiry(client, beforeRemoval.expires);
   } finally {
     client.close();
   }
