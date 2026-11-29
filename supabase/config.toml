@@ -29,7 +29,8 @@ enabled = false
 [auth]
 enabled = true
 site_url = "__APP_ORIGIN__"
-additional_redirect_urls = ["__APP_ORIGIN__/api/auth/callback", "__APP_ORIGIN__/api/auth/confirm"]
+# The synthetic preview callback is inspected in mail only; tests never request it.
+additional_redirect_urls = ["__APP_ORIGIN__/api/auth/callback", "__APP_ORIGIN__/api/auth/confirm", "https://preview.ree-board.test/api/auth/callback?next=*"]
 enable_signup = true
 enable_anonymous_sign_ins = true
 jwt_expiry = __JWT_EXPIRY__
