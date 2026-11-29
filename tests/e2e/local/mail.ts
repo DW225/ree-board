@@ -63,7 +63,8 @@ export async function waitForMail(
 export function confirmationLink(
   html: string,
   type: "email" | "recovery" = "email",
-  expectedNext?: string
+  expectedNext?: string,
+  expectedOrigin = run.appOrigin
 ) {
   if (
     expectedNext !== undefined &&
@@ -82,7 +83,7 @@ export function confirmationLink(
       throw new Error("Local confirmation return URL is not valid");
     }
     if (
-      continuation.origin !== run.appOrigin ||
+      continuation.origin !== expectedOrigin ||
       continuation.pathname !== "/api/auth/callback" ||
       continuation.username ||
       continuation.password ||
@@ -96,7 +97,7 @@ export function confirmationLink(
       );
   }
   if (
-    url.origin !== run.appOrigin ||
+    url.origin !== expectedOrigin ||
     url.pathname !== "/api/auth/callback" ||
     url.username ||
     url.password ||

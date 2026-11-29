@@ -38,6 +38,8 @@ The original service journeys cover:
 - Board/post persistence, editing, votes, task assignment/status, deletion, two-session delivery, a separate board, owner-only access, membership revocation, database stop/restart, notification loss, and recovery of changes saved during a stream disconnect without clearing an open draft. SQL checks distinguish failed writes from saved data whose notification failed.
 - A real anonymous guest invitation, rejected server-action writes, email upgrade, and retention of the same user identity and read-only board role.
 
+Confirmation-template cases inspect real mail for a synthetic approved preview origin (`https://preview.ree-board.test`). Tests never request that host. A separate case follows the real local Site URL fallback when sign-up supplies no redirect, verifies the account's protected profile, and rejects link reuse in a fresh context. Normal signup journeys verify the direct callback and invitation continuation on the local app. These cases do not change hosted settings or browser network guards.
+
 The ignored `.e2e/run-…/` directory holds reports, traces, logs, the database, and the build. Traces can contain disposable local session tokens. Generated credentials have restricted file permissions and are removed at teardown. The runner has no host home, source, or Docker socket mount. Its service-failure controls can act only on that run's SQL and mail containers. Host file writes reject symlinks.
 
 Online service checks are separate:
