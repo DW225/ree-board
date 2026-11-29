@@ -29,24 +29,24 @@ it.each([
   {
     name: "board list",
     query: () => fetchBoards("team-owner"),
-    directScope: "user_id",
-    teamScope: "user_id",
+    directIndex: /SEARCH member USING (?:COVERING )?INDEX .*\(user_id=\?/,
+    teamIndex: /SEARCH team_member USING (?:COVERING )?INDEX .*\(user_id=\?/,
   },
   {
     name: "owner list",
     query: () => fetchBoardsWhereUserIsAdmin("team-owner"),
-    directScope: "user_id",
-    teamScope: "user_id",
+    directIndex: /SEARCH member USING (?:COVERING )?INDEX .*\(user_id=\?/,
+    teamIndex: /SEARCH team_member USING (?:COVERING )?INDEX .*\(user_id=\?/,
   },
   {
     name: "roster",
     query: () => members.fetchEffectiveBoardMembers("team-board"),
-    directScope: "board_id",
-    teamScope: "team_id",
+    directIndex: /SEARCH member USING (?:COVERING )?INDEX .*\(board_id=\?/,
+    teamIndex: /SEARCH team_member USING (?:COVERING )?INDEX .*\(team_id=\?/,
   },
 ])(
   "uses scoped source indexes for the production $name query",
-  async ({ query, directScope, teamScope }) => {
+  async ({ query, directIndex, teamIndex }) => {
     const plan = await explainQuery(client, query);
     expect(plan).not.toEqual(
       expect.arrayContaining([
@@ -57,16 +57,8 @@ it.each([
     );
     expect(plan).toEqual(
       expect.arrayContaining([
-        expect.stringMatching(
-          new RegExp(
-            `SEARCH member USING (?:COVERING )?INDEX .*\\(${directScope}=\\?`
-          )
-        ),
-        expect.stringMatching(
-          new RegExp(
-            `SEARCH team_member USING (?:COVERING )?INDEX .*\\(${teamScope}=\\?`
-          )
-        ),
+        expect.stringMatching(directIndex),
+        expect.stringMatching(teamIndex),
         expect.stringMatching(
           /SEARCH board USING INDEX .*\((?:id|team_id)=\?\)/
         ),
