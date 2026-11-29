@@ -19,9 +19,7 @@ interface MockClientOptions {
 }
 
 const authenticatedUser = { id: "user-1" } as User;
-const mockGetUser = jest.fn<
-  () => Promise<{ data: { user: User | null } }>
->();
+const mockGetUser = jest.fn<() => Promise<{ data: { user: User | null } }>>();
 
 jest.mock("@supabase/ssr", () => ({
   createServerClient: jest.fn(
@@ -38,7 +36,7 @@ jest.mock("@supabase/ssr", () => ({
           return mockGetUser();
         },
       },
-    }),
+    })
   ),
 }));
 
@@ -52,17 +50,37 @@ describe("updateSession", () => {
 
   it("redirects authenticated root requests to a safe internal destination", async () => {
     const redirect = encodeURIComponent("/board/board-1?tab=summary");
-    const request = new NextRequest(
-      `http://localhost:3000/?redirect=${redirect}`,
-    );
+    const request = new NextRequest(`http://localhost:3000/?next=${redirect}`);
 
     const { response, user } = await updateSession(request);
 
     expect(user).toBe(authenticatedUser);
     expect(response.headers.get("location")).toBe(
-      "http://localhost:3000/board/board-1?tab=summary",
+      "http://localhost:3000/board/board-1?tab=summary"
     );
     expect(response.cookies.get("sb-session")?.value).toBe("refreshed");
+  });
+
+  it("returns to the invitation through next without exposing its path", async () => {
+    const next = `/team/invite/${"p".repeat(24)}`;
+    const { response } = await updateSession(
+      new NextRequest(
+        `http://localhost:3000/?next=${encodeURIComponent(next)}&redirect=%2Fboard`
+      )
+    );
+    expect(
+      response.headers.get("location") === `http://localhost:3000${next}`
+    ).toBe(true);
+    expect(response.cookies.get("sb-session")?.value).toBe("refreshed");
+  });
+
+  it("preserves safe legacy redirect destinations", async () => {
+    const { response } = await updateSession(
+      new NextRequest("http://localhost:3000/?redirect=%2Fboard%2Flegacy")
+    );
+    expect(response.headers.get("location")).toBe(
+      "http://localhost:3000/board/legacy"
+    );
   });
 
   it.each([
@@ -74,19 +92,16 @@ describe("updateSession", () => {
     "//",
     "///",
     "//[",
-  ])(
-    "rejects an unsafe redirect payload",
-    async (redirect) => {
-      const request = new NextRequest(
-        `http://localhost:3000/?redirect=${encodeURIComponent(redirect)}`,
-      );
+  ])("rejects an unsafe redirect payload", async (redirect) => {
+    const request = new NextRequest(
+      `http://localhost:3000/?next=${encodeURIComponent(redirect)}`
+    );
 
-      const { response } = await updateSession(request);
+    const { response } = await updateSession(request);
 
-      expect(response.headers.get("location")).toBe(
-        "http://localhost:3000/board",
-      );
-      expect(response.cookies.get("sb-session")?.value).toBe("refreshed");
-    },
-  );
+    expect(response.headers.get("location")).toBe(
+      "http://localhost:3000/board"
+    );
+    expect(response.cookies.get("sb-session")?.value).toBe("refreshed");
+  });
 });
