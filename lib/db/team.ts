@@ -1,12 +1,15 @@
 import { TeamOperationError } from "./teamError";
 import { teamMemberTable, teamTable, userTable } from "@/db/schema";
-import { TEAM_ROLES } from "@/lib/constants/team";
+import { TEAM_ROLES, TEAM_USER_SEARCH_LIMIT } from "@/lib/constants/team";
 import type { Transaction } from "@/lib/types/db";
 import type {
   Team,
   TeamMemberView,
   TeamRole,
   TeamWithRole,
+  TeamUserMatch,
+  TeamUserResolution,
+  TeamMembersAdded,
 } from "@/lib/types/team";
 import type { User } from "@/lib/types/user";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
@@ -211,6 +214,162 @@ export async function addTeamMember(
     await trx
       .insert(teamMemberTable)
       .values({ id: nanoid(), teamId, userId, role: "member" });
+  });
+}
+
+// Match SQLite's ASCII case folding without changing accented letters.
+function normalizeUserIdentifier(value: string): string {
+  return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+export function searchTeamUsers(
+  teamId: Team["id"],
+  query: string,
+  actorId: User["id"],
+  sessionIsGuest: boolean
+): Promise<TeamUserMatch[]> {
+  return db.transaction(async (trx) => {
+    await requireTeamOwner(actorId, teamId, trx, sessionIsGuest);
+    const normalized = normalizeUserIdentifier(query);
+    const escaped = Array.from(normalized, (character) =>
+      /[%_\\]/.test(character) ? `\\${character}` : character
+    );
+    const contains = `%${escaped.join("")}%`;
+    const fuzzy = `%${escaped.join("%")}%`;
+    return trx
+      .select({
+        id: userTable.id,
+        name: userTable.name,
+        alreadyMember: sql<boolean>`${teamMemberTable.id} is not null`.mapWith(
+          Boolean
+        ),
+      })
+      .from(userTable)
+      .leftJoin(
+        teamMemberTable,
+        and(
+          eq(teamMemberTable.userId, userTable.id),
+          eq(teamMemberTable.teamId, teamId)
+        )
+      )
+      .where(
+        and(
+          registeredAccount,
+          normalized.includes("@")
+            ? eq(userTable.email, query.toLowerCase())
+            : sql`lower(${userTable.name}) like ${fuzzy} escape ${"\\"}`
+        )
+      )
+      .orderBy(
+        sql`case when lower(${userTable.name}) = ${normalized} then 0
+        when lower(${userTable.name}) like ${`${escaped.join("")}%`} escape ${"\\"} then 1
+        when lower(${userTable.name}) like ${contains} escape ${"\\"} then 2 else 3 end`,
+        userTable.name,
+        userTable.id
+      )
+      .limit(TEAM_USER_SEARCH_LIMIT)
+      .prepare()
+      .execute();
+  });
+}
+
+export function resolveTeamUsers(
+  teamId: Team["id"],
+  identifiers: string[],
+  actorId: User["id"],
+  sessionIsGuest: boolean
+): Promise<TeamUserResolution[]> {
+  return db.transaction(async (trx) => {
+    await requireTeamOwner(actorId, teamId, trx, sessionIsGuest);
+    const normalized = identifiers.map(normalizeUserIdentifier);
+    const emails = identifiers
+      .filter((value) => value.includes("@"))
+      .map((value) => value.toLowerCase());
+    const names = normalized.filter((value) => !value.includes("@"));
+    const users = await trx
+      .select({
+        id: userTable.id,
+        name: userTable.name,
+        email: userTable.email,
+        alreadyMember: sql<boolean>`${teamMemberTable.id} is not null`.mapWith(
+          Boolean
+        ),
+      })
+      .from(userTable)
+      .leftJoin(
+        teamMemberTable,
+        and(
+          eq(teamMemberTable.userId, userTable.id),
+          eq(teamMemberTable.teamId, teamId)
+        )
+      )
+      .where(
+        and(
+          registeredAccount,
+          or(
+            // shortcut: name matching scans accounts; add a lower(name) index when account volume grows.
+            names.length
+              ? inArray(sql`lower(${userTable.name})`, names)
+              : undefined,
+            emails.length ? inArray(userTable.email, emails) : undefined
+          )
+        )
+      );
+    return identifiers.map((identifier) => {
+      const matches = users.filter((user) =>
+        identifier.includes("@")
+          ? user.email.toLowerCase() === identifier.toLowerCase()
+          : normalizeUserIdentifier(user.name) ===
+            normalizeUserIdentifier(identifier)
+      );
+      const match = matches.length === 1 ? matches[0] : null;
+      return {
+        identifier,
+        user: match
+          ? {
+              id: match.id,
+              name: match.name,
+              alreadyMember: match.alreadyMember,
+            }
+          : null,
+        ambiguous: matches.length > 1,
+      };
+    });
+  });
+}
+
+export function addTeamMembers(
+  teamId: Team["id"],
+  userIds: User["id"][],
+  actorId: User["id"],
+  sessionIsGuest: boolean
+): Promise<TeamMembersAdded> {
+  return db.transaction(async (trx) => {
+    await requireTeamOwner(actorId, teamId, trx, sessionIsGuest);
+    const users = await trx
+      .select({ id: userTable.id })
+      .from(userTable)
+      .where(and(inArray(userTable.id, userIds), registeredAccount));
+    if (users.length !== userIds.length)
+      throw new TeamOperationError("registered_required");
+    const added = await trx
+      .insert(teamMemberTable)
+      .values(
+        userIds.map((userId) => ({
+          id: nanoid(),
+          teamId,
+          userId,
+          role: "member" as const,
+        }))
+      )
+      .onConflictDoNothing({
+        target: [teamMemberTable.teamId, teamMemberTable.userId],
+      })
+      .returning({ id: teamMemberTable.id });
+    return {
+      added: added.length,
+      alreadyMembers: userIds.length - added.length,
+    };
   });
 }
 

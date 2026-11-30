@@ -24,6 +24,23 @@ export interface TeamMemberView {
   role: TeamRole;
 }
 
+export interface TeamUserMatch {
+  id: User["id"];
+  name: User["name"];
+  alreadyMember: boolean;
+}
+
+export interface TeamUserResolution {
+  identifier: string;
+  user: TeamUserMatch | null;
+  ambiguous: boolean;
+}
+
+export interface TeamMembersAdded {
+  added: number;
+  alreadyMembers: number;
+}
+
 export interface TeamLinkView {
   id: TeamInvitation["id"];
   teamId: Team["id"];

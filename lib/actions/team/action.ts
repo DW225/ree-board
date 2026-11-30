@@ -2,6 +2,9 @@
 
 import {
   addTeamMember,
+  addTeamMembers,
+  searchTeamUsers,
+  resolveTeamUsers,
   createTeam,
   findTeamUser,
   fetchTeams,
@@ -10,7 +13,14 @@ import {
   renameTeam,
   updateTeamMemberRole,
 } from "@/lib/db/team";
-import type { Team, TeamWithRole, TeamActionResult } from "@/lib/types/team";
+import type {
+  Team,
+  TeamWithRole,
+  TeamActionResult,
+  TeamUserMatch,
+  TeamUserResolution,
+  TeamMembersAdded,
+} from "@/lib/types/team";
 import { getUserByUserID } from "@/lib/db/user";
 import type { User } from "@/lib/types/user";
 import { emailSchema } from "@/lib/utils/validation";
@@ -18,6 +28,9 @@ import {
   TeamIdSchema,
   TeamNameSchema,
   TeamRoleSchema,
+  SearchTeamUsersSchema,
+  ResolveTeamUsersSchema,
+  AddTeamMembersSchema,
 } from "@/lib/utils/validation/team";
 import { z } from "zod";
 import { TeamOperationError } from "@/lib/db/teamError";
@@ -26,6 +39,44 @@ import { actionWithAuth } from "../actionWithAuth";
 
 const teamInput = z.strictObject({ teamId: TeamIdSchema });
 const memberInput = teamInput.extend({ userId: TeamIdSchema });
+
+export async function searchTeamUsersAction(
+  raw: unknown
+): Promise<TeamActionResult<TeamUserMatch[]>> {
+  return actionWithAuth((actorId, session) =>
+    teamResult(async () => {
+      const data = SearchTeamUsersSchema.parse(raw);
+      return searchTeamUsers(data.teamId, data.query, actorId, session.isGuest);
+    })
+  );
+}
+
+export async function resolveTeamUsersAction(
+  raw: unknown
+): Promise<TeamActionResult<TeamUserResolution[]>> {
+  return actionWithAuth((actorId, session) =>
+    teamResult(async () => {
+      const data = ResolveTeamUsersSchema.parse(raw);
+      return resolveTeamUsers(data.teamId, data.list, actorId, session.isGuest);
+    })
+  );
+}
+
+export async function addTeamMembersAction(
+  raw: unknown
+): Promise<TeamActionResult<TeamMembersAdded>> {
+  return actionWithAuth((actorId, session) =>
+    teamResult(async () => {
+      const data = AddTeamMembersSchema.parse(raw);
+      return addTeamMembers(
+        data.teamId,
+        data.userIds,
+        actorId,
+        session.isGuest
+      );
+    })
+  );
+}
 
 export async function createTeamAction(
   raw: unknown

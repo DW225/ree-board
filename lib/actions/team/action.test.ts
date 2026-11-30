@@ -211,6 +211,9 @@ it("updates roles and lets a Member leave", async () => {
 });
 
 const ownerOperations = [
+  () => actions.searchTeamUsersAction({ teamId: "other", query: "alpha" }),
+  () => actions.resolveTeamUsersAction({ teamId: "other", list: "alpha" }),
+  () => actions.addTeamMembersAction({ teamId: "other", userIds: ["alpha"] }),
   () => actions.renameTeamAction({ teamId: "other", name: "Denied" }),
   () =>
     actions.findTeamUserAction({ teamId: "other", email: "alpha@example.com" }),
@@ -267,6 +270,10 @@ it.each(guestSessions)(
     });
     const before = await state();
     for (const operation of [
+      () => actions.searchTeamUsersAction({ teamId: "team", query: "alpha" }),
+      () => actions.resolveTeamUsersAction({ teamId: "team", list: "alpha" }),
+      () =>
+        actions.addTeamMembersAction({ teamId: "team", userIds: ["alpha"] }),
       () => actions.createTeamAction({ name: "Denied" }),
       () => actions.renameTeamAction({ teamId: "team", name: "Denied" }),
       () =>
@@ -474,4 +481,199 @@ it("rolls back team creation if the owner insert fails and hides internal detail
   } finally {
     await client.execute("DROP TRIGGER reject_team_owner");
   }
+});
+
+it("searches partial and skipped-letter names, marks members, and keeps emails private", async () => {
+  for (const query of ["ALP", "apa"]) {
+    expect(
+      teamData(await actions.searchTeamUsersAction({ teamId: "team", query }))
+    ).toEqual([{ id: "alpha", name: "alpha", alreadyMember: false }]);
+  }
+  expect(
+    teamData(
+      await actions.searchTeamUsersAction({
+        teamId: "team",
+        query: "BETA@example.com",
+      })
+    )
+  ).toEqual([{ id: "beta", name: "beta", alreadyMember: true }]);
+  for (const query of ["guest", "bet@example", "%%%", "___"]) {
+    expect(
+      teamData(await actions.searchTeamUsersAction({ teamId: "team", query }))
+    ).toEqual([]);
+  }
+});
+
+it("resolves pasted names and emails without guessing missing or ambiguous names", async () => {
+  await client.execute("UPDATE user SET name = 'Alpha' WHERE id = 'outsider'");
+  try {
+    const result = teamData(
+      await actions.resolveTeamUsersAction({
+        teamId: "team",
+        list: " alpha@example.com, BETA@example.com; missing\nguest\nALPHA\nalpha@example.com ",
+      })
+    );
+    expect(result).toEqual([
+      {
+        identifier: "alpha@example.com",
+        user: { id: "alpha", name: "alpha", alreadyMember: false },
+        ambiguous: false,
+      },
+      {
+        identifier: "BETA@example.com",
+        user: { id: "beta", name: "beta", alreadyMember: true },
+        ambiguous: false,
+      },
+      { identifier: "missing", user: null, ambiguous: false },
+      { identifier: "guest", user: null, ambiguous: false },
+      { identifier: "ALPHA", user: null, ambiguous: true },
+    ]);
+    expect(await getTeamRole("alpha", "team")).toBeNull();
+  } finally {
+    await client.execute(
+      "UPDATE user SET name = 'outsider' WHERE id = 'outsider'"
+    );
+  }
+});
+
+it("adds a batch once and preserves existing owner and member roles on retry", async () => {
+  const input = {
+    teamId: "team",
+    userIds: ["alpha", "outsider", "beta", "actor", "alpha"],
+  };
+  expect(teamData(await actions.addTeamMembersAction(input))).toEqual({
+    added: 2,
+    alreadyMembers: 2,
+  });
+  expect(teamData(await actions.addTeamMembersAction(input))).toEqual({
+    added: 0,
+    alreadyMembers: 4,
+  });
+  expect(await getTeamRole("alpha", "team")).toBe("member");
+  expect(await getTeamRole("outsider", "team")).toBe("member");
+  expect(await getTeamRole("actor", "team")).toBe("owner");
+  expect(await getTeamRole("outsider", "other")).toBe("owner");
+});
+
+it("rejects invalid or oversized batches and searches before database access", async () => {
+  const transaction = jest.spyOn(db, "transaction");
+  for (const userIds of [
+    [],
+    [""],
+    Array.from({ length: 51 }, (_, index) => `user-${index}`),
+  ]) {
+    expect(
+      await actions.addTeamMembersAction({ teamId: "team", userIds })
+    ).toEqual({ success: false, error: "invalid_input" });
+  }
+  expect(
+    await actions.addTeamMembersAction({
+      teamId: "team",
+      userIds: ["alpha"],
+      role: "owner",
+    })
+  ).toEqual({ success: false, error: "invalid_input" });
+  for (const query of ["", "a", "x".repeat(255)]) {
+    expect(
+      await actions.searchTeamUsersAction({ teamId: "team", query })
+    ).toEqual({ success: false, error: "invalid_input" });
+  }
+  for (const list of [
+    " , ;\n",
+    Array.from({ length: 51 }, (_, index) => `user-${index}`).join(","),
+  ]) {
+    expect(
+      await actions.resolveTeamUsersAction({ teamId: "team", list })
+    ).toEqual({ success: false, error: "invalid_input" });
+  }
+  expect(transaction).not.toHaveBeenCalled();
+});
+
+it.each(["guest", "missing"])(
+  "rejects the whole batch when %s is a target",
+  async (target) => {
+    const before = await state();
+    expect(
+      await actions.addTeamMembersAction({
+        teamId: "team",
+        userIds: ["alpha", target],
+      })
+    ).toEqual({ success: false, error: "registered_required" });
+    expect(await state()).toEqual(before);
+  }
+);
+
+it("rechecks batch authority and rolls back all inserts after a database failure", async () => {
+  beforeTeamTransaction(() =>
+    client.execute(
+      "UPDATE team_member SET role = 'member' WHERE id = 'actor-team'"
+    )
+  );
+  expect(
+    await actions.addTeamMembersAction({ teamId: "team", userIds: ["alpha"] })
+  ).toEqual({ success: false, error: "owner_required" });
+  await client.execute(
+    "UPDATE team_member SET role = 'owner' WHERE id = 'actor-team'"
+  );
+  const before = await state();
+  await client.execute(
+    "CREATE TRIGGER reject_batch BEFORE INSERT ON team_member WHEN NEW.user_id = 'outsider' BEGIN SELECT RAISE(ABORT, 'private diagnostic'); END"
+  );
+  try {
+    expect(
+      await actions.addTeamMembersAction({
+        teamId: "team",
+        userIds: ["alpha", "outsider"],
+      })
+    ).toEqual({ success: false, error: "internal" });
+    expect(await state()).toEqual(before);
+  } finally {
+    await client.execute("DROP TRIGGER reject_batch");
+  }
+});
+
+it("matches exact accented user names without changing non-ASCII letters", async () => {
+  await client.execute("UPDATE user SET name = 'Émilie' WHERE id = 'alpha'");
+  try {
+    expect(
+      teamData(
+        await actions.searchTeamUsersAction({ teamId: "team", query: "Émilie" })
+      )
+    ).toEqual([{ id: "alpha", name: "Émilie", alreadyMember: false }]);
+    expect(
+      teamData(
+        await actions.resolveTeamUsersAction({ teamId: "team", list: "Émilie" })
+      )
+    ).toEqual([
+      {
+        identifier: "Émilie",
+        user: { id: "alpha", name: "Émilie", alreadyMember: false },
+        ambiguous: false,
+      },
+    ]);
+  } finally {
+    await client.execute("UPDATE user SET name = 'alpha' WHERE id = 'alpha'");
+  }
+});
+
+it("blocks same-team members and rechecks target account state for batch additions", async () => {
+  session("beta");
+  for (const action of [
+    () => actions.searchTeamUsersAction({ teamId: "team", query: "alpha" }),
+    () => actions.resolveTeamUsersAction({ teamId: "team", list: "alpha" }),
+    () => actions.addTeamMembersAction({ teamId: "team", userIds: ["alpha"] }),
+  ])
+    expect(await action()).toEqual({ success: false, error: "owner_required" });
+  session();
+  beforeTeamTransaction(() =>
+    client.execute("UPDATE user SET is_guest = 1 WHERE id = 'alpha'")
+  );
+  const before = await state();
+  expect(
+    await actions.addTeamMembersAction({
+      teamId: "team",
+      userIds: ["alpha", "outsider"],
+    })
+  ).toEqual({ success: false, error: "registered_required" });
+  expect(await state()).toEqual(before);
 });
