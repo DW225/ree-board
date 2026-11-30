@@ -40,7 +40,7 @@ it("shows member controls only to owners and keeps names visible", () => {
   const owner = renderToStaticMarkup(
     <TeamMembers team={team} initialMembers={members} currentUserId="actor" />
   );
-  expect(owner).toContain("Existing user email");
+  expect(owner).toContain("User name or email");
   expect(owner).toContain("Role for Alex");
   expect(owner).toContain("Remove Alex");
   const member = renderToStaticMarkup(
@@ -51,7 +51,7 @@ it("shows member controls only to owners and keeps names visible", () => {
     />
   );
   expect(member).toContain("Alex");
-  expect(member).not.toContain("Existing user email");
+  expect(member).not.toContain("User name or email");
   expect(member).not.toContain("Remove Alex");
 });
 it("shows rename only to owners but lets members leave", () => {

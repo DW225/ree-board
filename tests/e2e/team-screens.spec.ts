@@ -167,33 +167,35 @@ test("creates a team with keyboard focus return and retains a failed name", asyn
   await expect(page).toHaveURL(/\/team\/new-team$/);
 });
 
-test("adds only an explicitly confirmed exact-email user", async ({ page }) => {
+test("adds only explicitly selected search results", async ({ page }) => {
   const finds: unknown[] = [];
   const adds: unknown[] = [];
-  await page.route("**/mock/find-team-user", (route) => {
+  await page.route("**/mock/search-team-users", (route) => {
     finds.push(route.request().postDataJSON());
-    return route.fulfill({ json: { id: "taylor", name: "Taylor" } });
+    return route.fulfill({
+      json: [{ id: "taylor", name: "Taylor", alreadyMember: false }],
+    });
   });
-  await page.route("**/mock/add-team-member", (route) => {
+  await page.route("**/mock/add-team-members", (route) => {
     adds.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    return route.fulfill({ json: { added: 1, alreadyMembers: 0 } });
   });
   await page.goto("/board/mock?review=team");
   await page.getByRole("button", { name: "Members", exact: true }).click();
   await page
-    .getByLabel("Existing user email", { exact: true })
+    .getByLabel("User name or email", { exact: true })
     .fill("Taylor@example.invalid");
-  await page.getByRole("button", { name: "Find user", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Taylor", exact: true }).check();
   await expect(
-    page.getByRole("button", { name: "Add member", exact: true })
+    page.getByRole("button", { name: "Add 1 member", exact: true })
   ).toBeVisible();
-  expect(finds).toEqual([{ teamId: "team", email: "Taylor@example.invalid" }]);
+  expect(finds).toEqual([{ teamId: "team", query: "Taylor@example.invalid" }]);
   expect(adds).toHaveLength(0);
-  await page.getByRole("button", { name: "Add member", exact: true }).click();
+  await page.getByRole("button", { name: "Add 1 member", exact: true }).click();
   await expect(
-    page.getByRole("status").filter({ hasText: "Member added." })
+    page.getByRole("status").filter({ hasText: "1 member added." })
   ).toBeVisible();
-  expect(adds).toEqual([{ teamId: "team", userId: "taylor" }]);
+  expect(adds).toEqual([{ teamId: "team", userIds: ["taylor"] }]);
 });
 
 test("shows last-owner errors and returns focus after member confirmation closes", async ({
@@ -218,11 +220,11 @@ test("shows last-owner errors and returns focus after member confirmation closes
   await expect(
     page.getByRole("alert").filter({ hasText: "at least one owner" })
   ).toBeVisible();
-  await expect(page.getByLabel("Existing user email")).not.toHaveAttribute(
+  await expect(page.getByLabel("User name or email")).not.toHaveAttribute(
     "aria-describedby",
     /team-members-error/
   );
-  await expect(page.getByLabel("Existing user email")).not.toHaveAttribute(
+  await expect(page.getByLabel("User name or email")).not.toHaveAttribute(
     "aria-invalid",
     "true"
   );
@@ -252,7 +254,7 @@ test("keeps members read-only, and exposes Teams in the narrow menu", async ({
   await expect(
     page.getByRole("combobox", { name: "Role for Alex" })
   ).toHaveCount(0);
-  await expect(page.getByLabel("Existing user email")).toHaveCount(0);
+  await expect(page.getByLabel("User name or email")).toHaveCount(0);
   await page.getByRole("button", { name: "Open menu" }).click();
   await expect(
     page.getByRole("dialog").getByRole("link", { name: "Teams", exact: true })
@@ -359,7 +361,7 @@ for (const width of [1280, 390])
       )
     ).toBe(true);
     await page.screenshot({
-      path: `.superpowers/sdd/2026-11-28-team-feature/task-7-${width}.png`,
+      path: test.info().outputPath(`members-${width}.png`),
       fullPage: true,
     });
   });
@@ -369,15 +371,18 @@ test("keeps failed member input and explains the last-owner leave guard", async 
 }) => {
   let finds = 0;
   let adds = 0;
-  await page.route("**/mock/find-team-user", (route) =>
+  await page.route("**/mock/search-team-users", (route) =>
     route.fulfill({
-      json: ++finds === 1 ? null : { id: "taylor", name: "Taylor" },
+      json:
+        ++finds === 1
+          ? []
+          : [{ id: "taylor", name: "Taylor", alreadyMember: false }],
     })
   );
-  await page.route("**/mock/add-team-member", (route) =>
+  await page.route("**/mock/add-team-members", (route) =>
     ++adds === 1
       ? route.fulfill({ status: 409, json: { error: "Member add failed." } })
-      : route.fulfill({ json: {} })
+      : route.fulfill({ json: { added: 1, alreadyMembers: 0 } })
   );
   await page.route("**/mock/leave-team", (route) =>
     route.fulfill({
@@ -387,22 +392,22 @@ test("keeps failed member input and explains the last-owner leave guard", async 
   );
   await page.goto("/board/mock?review=team");
   await page.getByRole("button", { name: "Members", exact: true }).click();
-  const email = page.getByLabel("Existing user email");
+  const email = page.getByLabel("User name or email");
   await email.fill("taylor@example.invalid");
-  await page.getByRole("button", { name: "Find user" }).click();
   await expect(
-    page.getByRole("alert").filter({ hasText: "No registered user" })
+    page.getByRole("status").filter({ hasText: "No users found" })
   ).toBeVisible();
   await expect(email).toHaveValue("taylor@example.invalid");
-  await page.getByRole("button", { name: "Find user" }).click();
-  await page.getByRole("button", { name: "Add member" }).click();
+  await email.fill("Taylor@example.invalid");
+  await page.getByRole("checkbox", { name: "Taylor", exact: true }).check();
+  await page.getByRole("button", { name: "Add 1 member" }).click();
   await expect(
     page
       .getByRole("alert")
       .filter({ hasText: "Could not complete the request. Please try again." })
   ).toBeVisible();
-  await expect(email).toHaveValue("taylor@example.invalid");
-  await page.getByRole("button", { name: "Add member" }).click();
+  await expect(email).toHaveValue("Taylor@example.invalid");
+  await page.getByRole("button", { name: "Add 1 member" }).click();
   await expect(email).toHaveValue("");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const opener = page.getByRole("button", { name: "Leave team", exact: true });
@@ -466,7 +471,7 @@ for (const width of [1280, 390])
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/board/mock?review=team&link");
     await page.screenshot({
-      path: `.superpowers/sdd/2026-11-28-team-feature/task-7-settings-${width}.png`,
+      path: test.info().outputPath(`settings-${width}.png`),
       fullPage: true,
     });
     await page.getByRole("button", { name: "Leave team", exact: true }).click();
@@ -474,7 +479,7 @@ for (const width of [1280, 390])
     await expect(dialog).toBeVisible();
     await expect(dialog).toHaveCSS("opacity", "1");
     await page.screenshot({
-      path: `.superpowers/sdd/2026-11-28-team-feature/task-7-confirm-${width}.png`,
+      path: test.info().outputPath(`confirmation-${width}.png`),
       fullPage: true,
       animations: "disabled",
     });
@@ -542,7 +547,7 @@ for (const kind of ["create", "lookup", "link"] as const)
       kind === "create"
         ? "create-team"
         : kind === "lookup"
-          ? "find-team-user"
+          ? "search-team-users"
           : "create-team-link";
     await page.route(`**/mock/${endpoint}`, (route) => {
       held.resolve(route);
@@ -560,9 +565,8 @@ for (const kind of ["create", "lookup", "link"] as const)
     } else if (kind === "lookup") {
       await page.getByRole("button", { name: "Members", exact: true }).click();
       await page
-        .getByLabel("Existing user email")
+        .getByLabel("User name or email")
         .fill("taylor@example.invalid");
-      await page.getByRole("button", { name: "Find user" }).click();
     } else
       await page
         .getByRole("button", { name: "Create invitation link", exact: true })
@@ -573,7 +577,7 @@ for (const kind of ["create", "lookup", "link"] as const)
         kind === "create"
           ? "Creating team..."
           : kind === "lookup"
-            ? "Finding user..."
+            ? "Searching users..."
             : "Creating invitation link...",
     });
     await expect(status).toBeVisible();
@@ -641,11 +645,11 @@ test("shows team input boundaries and keyboard-focused options with sufficient c
     contentType: "application/json",
   });
   await writeFile(
-    ".superpowers/sdd/2026-11-28-team-feature/task-7-fix1-contrast.json",
+    test.info().outputPath("contrast.json"),
     JSON.stringify({ border, focused, ratios }, null, 2)
   );
   await page.screenshot({
-    path: ".superpowers/sdd/2026-11-28-team-feature/task-7-fix1-role-focus.png",
+    path: test.info().outputPath("role-focus.png"),
     fullPage: true,
     animations: "disabled",
   });
@@ -658,7 +662,7 @@ test("shows team input boundaries and keyboard-focused options with sufficient c
     page.getByRole("option", { name: "1 Month", exact: true })
   ).toBeFocused();
   await page.screenshot({
-    path: ".superpowers/sdd/2026-11-28-team-feature/task-7-fix1-expiry-focus-390.png",
+    path: test.info().outputPath("expiry-focus-390.png"),
     fullPage: true,
     animations: "disabled",
   });
