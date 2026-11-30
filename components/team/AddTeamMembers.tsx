@@ -31,6 +31,34 @@ interface AddTeamMembersProps {
   disabled: boolean;
 }
 
+function searchMessage(
+  query: string,
+  searching: boolean,
+  error: string,
+  count: number
+): string {
+  if (searching) return "Searching users...";
+  if (query.trim().length < 2 || error) return "";
+  if (count === 0)
+    return "No users found. Try another name or a full email address.";
+  const limit =
+    count === TEAM_USER_SEARCH_LIMIT
+      ? " Showing the first 20. Type more to narrow the search."
+      : "";
+  return `${count} matches.${limit}`;
+}
+
+function reviewMessage(entry: TeamUserResolution): string {
+  if (entry.ambiguous) return "More than one match. Use an email address.";
+  return entry.user ? "Already in team." : "No registered user found.";
+}
+
+function addButtonLabel(count: number, adding: boolean): string {
+  if (adding) return "Adding members...";
+  if (count === 0) return "Add members";
+  return `Add ${count} ${count === 1 ? "member" : "members"}`;
+}
+
 export default function AddTeamMembers({
   teamId,
   members,
@@ -58,11 +86,15 @@ export default function AddTeamMembers({
     if (query.trim().length < 2) return;
     let current = true;
     const timeout = setTimeout(async () => {
+      setSearching(true);
       try {
         const matches = teamData(
           await searchTeamUsersAction({ teamId, query })
         );
-        if (current) setResults(matches);
+        if (current) {
+          setResults(matches);
+          setSearchError("");
+        }
       } catch (cause) {
         if (current)
           setSearchError(
@@ -78,7 +110,7 @@ export default function AddTeamMembers({
       current = false;
       clearTimeout(timeout);
     };
-  }, [query, teamId]);
+  }, [query, teamId, members]);
 
   async function reviewList() {
     if (busy.current || disabled) return;
@@ -116,8 +148,12 @@ export default function AddTeamMembers({
       }
       setSelected([...next.values()]);
       const unresolved = checked.filter((entry) => !entry.user).length;
+      const entryLabel = unresolved === 1 ? "entry needs" : "entries need";
+      const correction = unresolved
+        ? ` ${unresolved} ${entryLabel} correction. Read the list review below.`
+        : " Review the names, then choose Add.";
       setStatus(
-        `List checked. ${next.size} ${next.size === 1 ? "person" : "people"} selected.${unresolved ? ` ${unresolved} ${unresolved === 1 ? "entry needs" : "entries need"} correction. Read the list review below.` : " Review the names, then choose Add."}`
+        `List checked. ${next.size} ${next.size === 1 ? "person" : "people"} selected.${correction}`
       );
     } catch (cause) {
       setError(
@@ -153,8 +189,11 @@ export default function AddTeamMembers({
       setList("");
       setReview([]);
       setListError("");
+      const existing = result.alreadyMembers
+        ? ` ${result.alreadyMembers} already in the team.`
+        : "";
       setStatus(
-        `${result.added} ${result.added === 1 ? "member" : "members"} added.${result.alreadyMembers ? ` ${result.alreadyMembers} already in the team.` : ""}`
+        `${result.added} ${result.added === 1 ? "member" : "members"} added.${existing}`
       );
       router.refresh();
       searchInput.current?.focus();
@@ -205,13 +244,7 @@ export default function AddTeamMembers({
         </p>
       </div>
       <output className="text-sm text-slate-600 empty:sr-only">
-        {searching
-          ? "Searching users..."
-          : query.trim().length >= 2 && !searchError
-            ? results.length
-              ? `${results.length} matches.${results.length === TEAM_USER_SEARCH_LIMIT ? " Showing the first 20. Type more to narrow the search." : ""}`
-              : "No users found. Try another name or a full email address."
-            : ""}
+        {searchMessage(query, searching, searchError, results.length)}
       </output>
       <p role="alert" className="text-sm text-red-700 empty:sr-only">
         {searchError}
@@ -220,9 +253,8 @@ export default function AddTeamMembers({
         <fieldset disabled={locked} className="min-w-0">
           <legend className="sr-only">Search results</legend>
           <ul
-            tabIndex={0}
             aria-label="Search results"
-            className="max-h-60 overflow-y-auto rounded-md border border-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-600"
+            className="rounded-md border border-slate-200"
           >
             {results.map((user) => {
               const checked = selected.some((entry) => entry.id === user.id);
@@ -320,12 +352,7 @@ export default function AddTeamMembers({
                 )
                 .map((entry) => (
                   <li key={entry.identifier} className="wrap-break-word">
-                    {entry.identifier} —{" "}
-                    {entry.ambiguous
-                      ? "More than one match. Use an email address."
-                      : entry.user
-                        ? "Already in team."
-                        : "No registered user found."}
+                    {entry.identifier} — {reviewMessage(entry)}
                   </li>
                 ))}
             </ul>
@@ -372,11 +399,7 @@ export default function AddTeamMembers({
           className="self-start aria-disabled:opacity-50"
           onClick={addMembers}
         >
-          {pending === "add"
-            ? "Adding members..."
-            : selected.length
-              ? `Add ${selected.length} ${selected.length === 1 ? "member" : "members"}`
-              : "Add members"}
+          {addButtonLabel(selected.length, pending === "add")}
         </Button>
       </div>
       <p role="alert" className="text-sm text-red-700 empty:sr-only">

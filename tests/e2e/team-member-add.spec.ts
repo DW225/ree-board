@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Route } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
+  // These fixtures use mock endpoints and must not run against the real app.
   test.skip(process.env.E2E_MOCK !== "1", "Uses isolated mock actions.");
   await page.route("**/*", (route) =>
     new URL(route.request().url()).origin === "http://127.0.0.1:3100"
@@ -136,6 +137,20 @@ test("reviews a paste list without adding missing, ambiguous, duplicate or exist
 test("ignores old search results and announces progress outside busy content", async ({
   page,
 }) => {
+  await page.evaluate(() => {
+    globalThis.addEventListener("mock-team-search-settled", (event) => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : null;
+      if (
+        detail &&
+        typeof detail === "object" &&
+        "query" in detail &&
+        detail.query === "old"
+      ) {
+        document.documentElement.dataset.oldSearchConsumed = "true";
+      }
+    });
+  });
   const held = Promise.withResolvers<Route>();
   await page.route("**/mock/search-team-users", (route) => {
     if (route.request().postDataJSON().query === "old") held.resolve(route);
@@ -161,6 +176,13 @@ test("ignores old search results and announces progress outside busy content", a
   await old.fulfill({
     json: [{ id: "old", name: "old_person", alreadyMember: false }],
   });
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-old-search-consumed",
+    "true"
+  );
+  await expect(
+    page.getByRole("checkbox", { name: "new_person", exact: true })
+  ).toBeVisible();
   await expect(
     page.getByRole("checkbox", { name: "old_person", exact: true })
   ).toHaveCount(0);
@@ -168,7 +190,7 @@ test("ignores old search results and announces progress outside busy content", a
   await expect(page.getByRole("checkbox")).toHaveCount(0);
 });
 
-test("allows an added person to be selected again after removal", async ({
+test("refreshes the active search after removal and preserves other selections", async ({
   page,
 }) => {
   const team = {
@@ -191,6 +213,18 @@ test("allows an added person to be selected again after removal", async ({
     role: "member",
   };
   let members = [owner];
+  await page.route("**/mock/search-team-users", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "morgan",
+          name: "alex_morgan",
+          alreadyMember: members.some((member) => member.userId === "morgan"),
+        },
+        { id: "jordan", name: "jordan_smith", alreadyMember: false },
+      ],
+    })
+  );
   await page.route("**/mock/team-data", (route) =>
     route.fulfill({ json: { team, members, links: [] } })
   );
@@ -208,6 +242,16 @@ test("allows an added person to be selected again after removal", async ({
     .getByRole("checkbox", { name: "alex_morgan", exact: true })
     .check();
   await page.getByRole("button", { name: "Add 1 member", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Remove alex_morgan", exact: true })
+  ).toBeVisible();
+  await search.fill("or");
+  await expect(
+    page.getByRole("checkbox", { name: /alex_morgan/ })
+  ).toBeDisabled();
+  await page
+    .getByRole("checkbox", { name: "jordan_smith", exact: true })
+    .check();
   await page
     .getByRole("button", { name: "Remove alex_morgan", exact: true })
     .click();
@@ -217,8 +261,34 @@ test("allows an added person to be selected again after removal", async ({
   await expect(
     page.getByRole("button", { name: "Remove alex_morgan", exact: true })
   ).toHaveCount(0);
-  await search.fill("morgan");
+  await expect(search).toHaveValue("or");
   await expect(
     page.getByRole("checkbox", { name: "alex_morgan", exact: true })
   ).toBeEnabled();
+  await expect(
+    page.getByRole("checkbox", { name: "jordan_smith", exact: true })
+  ).toBeChecked();
+});
+
+test("keeps all existing-member results reachable with normal page scrolling", async ({
+  page,
+}) => {
+  await page.route("**/mock/search-team-users", (route) =>
+    route.fulfill({
+      json: Array.from({ length: 20 }, (_, index) => ({
+        id: `existing-${index}`,
+        name: `sample_user_${index}`,
+        alreadyMember: true,
+      })),
+    })
+  );
+  const search = page.getByLabel("User name or email", { exact: true });
+  await search.fill("sample");
+  await expect(page.getByRole("checkbox")).toHaveCount(20);
+  await search.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByText("Paste a list", { exact: true })).toBeFocused();
+  await expect(
+    page.getByText("sample_user_19", { exact: true })
+  ).toBeInViewport();
 });
