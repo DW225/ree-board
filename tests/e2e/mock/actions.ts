@@ -210,6 +210,12 @@ export const findTeamUserAction = (raw: unknown) =>
   teamOperation("find-team-user", raw);
 export const addTeamMemberAction = (raw: unknown) =>
   teamOperation("add-team-member", raw);
+export const searchTeamUsersAction = (raw: unknown) =>
+  teamOperation("search-team-users", raw);
+export const resolveTeamUsersAction = (raw: unknown) =>
+  teamOperation("resolve-team-users", raw);
+export const addTeamMembersAction = (raw: unknown) =>
+  teamOperation("add-team-members", raw);
 export const removeTeamMemberAction = (raw: unknown) =>
   teamOperation("remove-team-member", raw);
 export const updateTeamMemberRoleAction = (raw: unknown) =>

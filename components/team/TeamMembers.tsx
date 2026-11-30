@@ -4,8 +4,7 @@ import { teamData, TeamFeedbackError } from "@/lib/utils/teamResult";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import AddTeamMembers from "./AddTeamMembers";
 import {
   Dialog,
   DialogContent,
@@ -21,8 +20,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  addTeamMemberAction,
-  findTeamUserAction,
   removeTeamMemberAction,
   updateTeamMemberRoleAction,
 } from "@/lib/actions/team/action";
@@ -40,36 +37,25 @@ export default function TeamMembers({
   currentUserId,
 }: Readonly<TeamMembersProps>) {
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [found, setFound] = useState<Pick<User, "id" | "name"> | null>(null);
   const [removing, setRemoving] = useState<TeamMemberView | null>(null);
   const [error, setError] = useState("");
-  const [lookupError, setLookupError] = useState("");
   const [status, setStatus] = useState("");
   const [pending, startTransition] = useTransition();
   const busy = useRef(false);
-  const input = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const removed = useRef(false);
-  function run(
-    message: string,
-    action: () => Promise<void>,
-    success: string,
-    lookup = false
-  ) {
+  function run(message: string, action: () => Promise<void>, success: string) {
     if (busy.current) return;
     busy.current = true;
     setError("");
-    if (lookup) setLookupError("");
     setStatus(message);
     startTransition(async () => {
       try {
         await action();
         setStatus(success);
       } catch (cause) {
-        const setActionError = lookup ? setLookupError : setError;
-        setActionError(
+        setError(
           cause instanceof TeamFeedbackError
             ? cause.message
             : "Could not change members. Please try again."
@@ -90,92 +76,13 @@ export default function TeamMembers({
         Members
       </h2>
       {team.role === "owner" && (
-        <form
-          aria-busy={pending}
-          className="max-w-xl space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            run(
-              "Finding user...",
-              async () => {
-                setFound(null);
-                const user = teamData(
-                  await findTeamUserAction({
-                    teamId: team.id,
-                    email,
-                  })
-                );
-                setFound(user);
-                if (!user)
-                  throw new TeamFeedbackError(
-                    "No registered user has this exact email address."
-                  );
-              },
-              "User found. Confirm Add member to give access.",
-              true
-            );
-          }}
-        >
-          <Label htmlFor="team-member-email">Existing user email</Label>
-          <p id="team-email-help" className="text-sm text-slate-600">
-            Use the exact email address of a registered user. No invitation
-            email is sent.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Input
-              ref={input}
-              id="team-member-email"
-              type="email"
-              required
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-                setFound(null);
-                setLookupError("");
-              }}
-              readOnly={pending}
-              aria-invalid={!!lookupError}
-              aria-describedby={`team-email-help${lookupError ? " team-email-error" : ""}`}
-              className="min-w-0 flex-1 basis-52 border-slate-500"
-            />
-            <Button type="submit" disabled={pending}>
-              Find user
-            </Button>
-          </div>
-          {found && (
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="min-w-0 break-words">{found.name}</span>
-              <Button
-                type="button"
-                disabled={pending}
-                onClick={() =>
-                  run(
-                    "Adding member...",
-                    async () => {
-                      teamData(
-                        await addTeamMemberAction({
-                          teamId: team.id,
-                          userId: found.id,
-                        })
-                      );
-                      setFound(null);
-                      setEmail("");
-                      router.refresh();
-                      input.current?.focus();
-                    },
-                    "Member added."
-                  )
-                }
-              >
-                Add member
-              </Button>
-            </div>
-          )}
-        </form>
+        <AddTeamMembers
+          key={team.id}
+          teamId={team.id}
+          members={initialMembers}
+          disabled={pending}
+        />
       )}
-      <p id="team-email-error" role="alert" className="text-sm text-red-700">
-        {lookupError}
-      </p>
       <p role="alert" className="text-sm text-red-700">
         {error}
       </p>
@@ -195,7 +102,7 @@ export default function TeamMembers({
               key={member.id}
               className="flex flex-wrap items-center gap-3 p-4"
             >
-              <span className="min-w-0 flex-1 basis-40 break-words font-medium text-slate-900">
+              <span className="min-w-0 flex-1 basis-40 wrap-break-word font-medium text-slate-900">
                 {member.username}
               </span>
               {team.role === "owner" ? (
@@ -281,7 +188,7 @@ export default function TeamMembers({
           }}
         >
           <DialogHeader>
-            <DialogTitle className="break-words">
+            <DialogTitle className="wrap-break-word">
               Remove {removing?.username}?
             </DialogTitle>
             <DialogDescription>
