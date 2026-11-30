@@ -42691,7 +42691,7 @@
                           "fill": "#0F172A",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "content": "alex_chen, alice@example.com\njohn_doe; missing_user; sam",
+                          "content": "alex_chen, alice@example.com\ntaylor_reed; missing_user; sam",
                           "lineHeight": 1.5,
                           "fontFamily": "Inter",
                           "fontSize": 14
