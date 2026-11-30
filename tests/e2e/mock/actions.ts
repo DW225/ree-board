@@ -210,8 +210,18 @@ export const findTeamUserAction = (raw: unknown) =>
   teamOperation("find-team-user", raw);
 export const addTeamMemberAction = (raw: unknown) =>
   teamOperation("add-team-member", raw);
-export const searchTeamUsersAction = (raw: unknown) =>
-  teamOperation("search-team-users", raw);
+export const searchTeamUsersAction = async (raw: unknown) => {
+  const result = await teamOperation("search-team-users", raw);
+  // Let the consumer render before tests inspect the outcome of a delayed response.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      globalThis.dispatchEvent(
+        new CustomEvent("mock-team-search-settled", { detail: raw })
+      );
+    })
+  );
+  return result;
+};
 export const resolveTeamUsersAction = (raw: unknown) =>
   teamOperation("resolve-team-users", raw);
 export const addTeamMembersAction = (raw: unknown) =>
