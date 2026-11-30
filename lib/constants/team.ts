@@ -2,6 +2,9 @@ export const TEAM_ROLES = ["owner", "member"] as const;
 
 export type TeamRole = (typeof TEAM_ROLES)[number];
 
+export const TEAM_MEMBER_BATCH_LIMIT = 50;
+export const TEAM_USER_SEARCH_LIMIT = 20;
+
 export const TEAM_LINK_EXPIRATION_HOURS = [0, 1, 24, 168, 720] as const;
 
 export const TEAM_DELETION_ERROR_MESSAGES = {
