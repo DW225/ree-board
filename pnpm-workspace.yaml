@@ -4,3 +4,6 @@ allowBuilds:
   esbuild: false
   sharp: false
   unrs-resolver: false
+
+overrides:
+  "glob@>=13.0.5 <=14.0.5": 14.0.6
