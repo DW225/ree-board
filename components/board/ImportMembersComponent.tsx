@@ -407,6 +407,7 @@ export default function ImportMembersComponent({
           <Button
             variant="outline"
             onClick={() => handleOpenChange(false)}
+            disabled={isImporting}
             className="rounded-lg border-[#E2E8F0] text-sm font-medium text-[#374151]"
           >
             Cancel
