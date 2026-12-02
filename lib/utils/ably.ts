@@ -12,8 +12,10 @@ export const ablyClient = (channelID: string) => {
     return {
       async publish(value: unknown) {
         const message = localMessageSchema.parse(value);
+        const relayUrl = new URL(local.relayOrigin);
+        relayUrl.pathname = `/boards/${encodeURIComponent(channelID)}`;
         const response = await fetch(
-          `${local.relayOrigin}/boards/${channelID}`,
+          relayUrl.toString(),
           {
             method: "POST",
             headers: {
