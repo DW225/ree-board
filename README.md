@@ -27,8 +27,8 @@ Ree-Board is a collaborative retro board application for teams, built with Next.
 
 ### Prerequisites
 
-- Node.js (v18+ recommended)
-- pnpm (or npm/yarn)
+- Node.js 24.x (CI uses 24.20.0)
+- pnpm 11.25.0
 - Turso account (for SQLite DB)
 - Supabase account (for authentication)
 - Ably account (for realtime)

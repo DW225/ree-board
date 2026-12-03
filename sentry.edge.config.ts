@@ -4,6 +4,7 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+import { sentryDataCollection } from "./lib/config/sentry";
 
 if (process.env.APP_ENV !== "local-e2e")
   Sentry.init({
@@ -11,6 +12,7 @@ if (process.env.APP_ENV !== "local-e2e")
 
     // Define how likely traces are sampled. Adjust this value in production, or use tracesSampler for greater control.
     tracesSampleRate: 0.5,
+    dataCollection: sentryDataCollection,
 
     // Setting this option to true will print useful information to the console while you're setting up Sentry.
     debug: false,
