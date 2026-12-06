@@ -51,9 +51,9 @@ const SORT_OPTIONS: SortOption[] = [
 ];
 
 const DATE_LABELS: Record<Exclude<DateFilter, "allTime">, string> = {
-  thisWeek: "This Week",
-  thisMonth: "This Month",
-  last3Months: "Last 3 Months",
+  thisWeek: "Last 7 Days",
+  thisMonth: "Last 30 Days",
+  last3Months: "Last 90 Days",
 };
 
 const STATUS_LABELS: Record<BoardState, string> = {

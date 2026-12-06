@@ -21,9 +21,9 @@ import { Check, X } from "lucide-react";
 import { useState } from "react";
 
 const DATE_OPTIONS: { label: string; value: DateFilter }[] = [
-  { label: "This Week", value: "thisWeek" },
-  { label: "This Month", value: "thisMonth" },
-  { label: "Last 3 Months", value: "last3Months" },
+  { label: "Last 7 Days", value: "thisWeek" },
+  { label: "Last 30 Days", value: "thisMonth" },
+  { label: "Last 90 Days", value: "last3Months" },
   { label: "All Time", value: "allTime" },
 ];
 

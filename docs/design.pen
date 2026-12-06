@@ -24713,7 +24713,7 @@
                 {
                   "type": "frame",
                   "id": "3d0Vb",
-                  "name": "Chip-ThisMonth",
+                  "name": "Chip-Last30Days",
                   "fill": "#EEF2FF",
                   "cornerRadius": 99,
                   "stroke": "#C7D2FE",
@@ -24731,7 +24731,7 @@
                       "id": "ATNxj",
                       "name": "chip2Label",
                       "fill": "#4F46E5",
-                      "content": "This Month",
+                      "content": "Last 30 Days",
                       "fontFamily": "Inter",
                       "fontSize": 12,
                       "fontWeight": "500"
@@ -28260,7 +28260,7 @@
                     {
                       "type": "frame",
                       "id": "dvA6M",
-                      "name": "DateOpt_ThisWeek",
+                      "name": "DateOpt_Last7Days",
                       "width": "fill_container",
                       "fill": "#EFF6FF",
                       "cornerRadius": 6,
@@ -28276,7 +28276,7 @@
                           "id": "6xcuc",
                           "name": "dopt1txt",
                           "fill": "#1D4ED8",
-                          "content": "This Week",
+                          "content": "Last 7 Days",
                           "fontFamily": "Inter",
                           "fontSize": 13,
                           "fontWeight": "500"
@@ -28296,7 +28296,7 @@
                     {
                       "type": "frame",
                       "id": "2Tk9f",
-                      "name": "DateOpt_ThisMonth",
+                      "name": "DateOpt_Last30Days",
                       "width": "fill_container",
                       "cornerRadius": 6,
                       "padding": [
@@ -28310,7 +28310,7 @@
                           "id": "0CxKb",
                           "name": "dopt2txt",
                           "fill": "#334155",
-                          "content": "This Month",
+                          "content": "Last 30 Days",
                           "fontFamily": "Inter",
                           "fontSize": 13,
                           "fontWeight": "normal"
@@ -28320,7 +28320,7 @@
                     {
                       "type": "frame",
                       "id": "WxdAg",
-                      "name": "DateOpt_Last3Months",
+                      "name": "DateOpt_Last90Days",
                       "width": "fill_container",
                       "cornerRadius": 6,
                       "padding": [
@@ -28334,7 +28334,7 @@
                           "id": "ouLBs",
                           "name": "dopt3txt",
                           "fill": "#334155",
-                          "content": "Last 3 Months",
+                          "content": "Last 90 Days",
                           "fontFamily": "Inter",
                           "fontSize": 13,
                           "fontWeight": "normal"
