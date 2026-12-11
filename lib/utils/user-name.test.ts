@@ -1,5 +1,13 @@
 import { resolveUserName } from "./user-name";
 
+it.each([
+  ["𠮷野 太郎", "𠮷太"],
+  ["Jane Doe", "JD"],
+  ["山田 太郎", "山太"],
+])("preserves Unicode characters in initials for %s", (name, initials) => {
+  expect(resolveUserName({ user_metadata: { name } }).initials).toBe(initials);
+});
+
 it("prefers the full name and keeps a separate display name", () => {
   expect(
     resolveUserName(
