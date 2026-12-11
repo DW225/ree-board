@@ -29,6 +29,20 @@ it("renders initials from a valid name", () => {
   expect(renderToStaticMarkup(<Navbar />)).toContain(">JD</span>");
 });
 
+it.each([undefined, 42, "  "])(
+  "uses provider-name initials when full_name is %j",
+  (full_name) => {
+    jest.mocked(useSupabaseSession).mockReturnValue({
+      user: {
+        is_anonymous: false,
+        email: "jane.account@example.com",
+        user_metadata: { full_name, name: "  Jane\tDoe  " },
+      },
+    } as unknown as ReturnType<typeof useSupabaseSession>);
+    expect(renderToStaticMarkup(<Navbar />)).toContain(">JD</span>");
+  }
+);
+
 it("offers Teams in desktop navigation", () => {
   jest.mocked(useSupabaseSession).mockReturnValue({
     user: { is_anonymous: false, user_metadata: {} },

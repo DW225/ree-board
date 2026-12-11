@@ -2,6 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import ProfilePage from "./page";
 import BoardLayout from "../board/layout";
+import Boards from "../board/(list)/page";
 import { verifySession, getCurrentUser } from "@/lib/dal";
 import { getUserByUserID } from "@/lib/db/user";
 
@@ -13,6 +14,7 @@ jest.mock("@/lib/db/user", () => ({ getUserByUserID: jest.fn() }));
 jest.mock("@/lib/db/board", () => ({
   fetchBoards: jest.fn().mockResolvedValue([]),
 }));
+jest.mock("next/dynamic", () => () => () => null);
 jest.mock("@/components/common/NavBar", () => () => null);
 jest.mock("@/components/profile/PersonalInfoCard", () => ({
   PersonalInfoCard: () => null,
@@ -67,3 +69,39 @@ it.each([
     expect(board.includes("Upgrade to Keep Access")).toBe(isGuest);
   }
 );
+
+describe("user-name fallbacks", () => {
+  beforeEach(() => {
+    jest.mocked(verifySession).mockResolvedValue({
+      isAuth: true,
+      isGuest: false,
+      userId: "internal",
+      supabaseId: "supabase",
+    });
+    jest.mocked(getUserByUserID).mockResolvedValue({
+      name: "Old Name",
+      createdAt: new Date("2026-09-01"),
+    } as Awaited<ReturnType<typeof getUserByUserID>>);
+  });
+
+  it.each([undefined, 42, "  "])(
+    "uses the provider name on profile and dashboard when full_name is %j",
+    async (full_name) => {
+      jest.mocked(getCurrentUser).mockResolvedValue({
+        id: "supabase",
+        app_metadata: {},
+        aud: "authenticated",
+        created_at: "2026-09-01",
+        email: "jane.account@example.com",
+        user_metadata: { full_name, name: "  Jane\tDoe  " },
+      });
+
+      const profile = renderToStaticMarkup(await ProfilePage());
+      const dashboard = renderToStaticMarkup(await Boards());
+
+      expect(profile).toContain("Jane\tDoe");
+      expect(profile).toContain(">JD</span>");
+      expect(dashboard).toContain("Welcome back, Jane<");
+    }
+  );
+});
