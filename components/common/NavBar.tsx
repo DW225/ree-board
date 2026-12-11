@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/sheet";
 import { useSupabaseSession } from "@/hooks/useSupabaseSession";
 import { createClient } from "@/lib/utils/supabase/client";
+import { resolveUserName } from "@/lib/utils/user-name";
 import { ChevronDown, LogOut, Menu, User } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -32,22 +33,7 @@ export default function Navbar() {
   const { user } = useSupabaseSession();
   const [isPending, startTransition] = useTransition();
 
-  const rawFullName: unknown = user?.user_metadata?.full_name;
-  const fullName = typeof rawFullName === "string" ? rawFullName.trim() : "";
-
-  const getInitials = () => {
-    if (fullName) {
-      return fullName
-        .split(/\s+/)
-        .map((n: string) => n[0])
-        .slice(0, 2)
-        .join("")
-        .toUpperCase();
-    }
-    return (
-      user?.email?.slice(0, 2).toUpperCase() || (user?.is_anonymous ? "G" : "?")
-    );
-  };
+  const { fullName, initials } = resolveUserName(user);
 
   const handleLogout = () => {
     startTransition(async () => {
@@ -99,7 +85,7 @@ export default function Navbar() {
                   >
                     <Avatar className="h-8 w-8">
                       <AvatarFallback className="bg-[linear-gradient(135deg,#6366F1,#8B5CF6)] text-white text-xs font-semibold">
-                        {getInitials()}
+                        {initials || (user?.is_anonymous ? "G" : "?")}
                       </AvatarFallback>
                     </Avatar>
                     <ChevronDown className="h-3.5 w-3.5 text-slate-500" />

@@ -1,6 +1,7 @@
 import RouteHeading from "@/components/common/RouteHeading";
 import BoardListSkeleton from "@/components/home/BoardListSkeleton";
 import { getCurrentUser, verifySession } from "@/lib/dal";
+import { resolveUserName } from "@/lib/utils/user-name";
 import type { Metadata } from "next";
 import dynamic from "next/dynamic";
 import { Suspense } from "react";
@@ -29,12 +30,8 @@ export default async function Boards() {
 
   const userID = session.userId;
 
-  const fullName =
-    (supabaseUser.user_metadata?.full_name as string | undefined) ??
-    (supabaseUser.user_metadata?.name as string | undefined) ??
-    supabaseUser.email?.split("@")[0] ??
-    "";
-  const firstName = fullName.split(" ")[0] || "there";
+  const { fullName } = resolveUserName(supabaseUser);
+  const firstName = fullName.split(/\s+/)[0] || "there";
   const greeting = `Welcome back, ${firstName}`;
 
   return (
