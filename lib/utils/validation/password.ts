@@ -1,35 +1,35 @@
 import { z } from "zod";
 
-const passwordSymbol = /[!@#$%^&*(),.?":{}|<>\-_~/\\';=+[\]]/;
+const minPasswordLength = 8;
+
+// Check character types on the first line and length on the full input.
+const characterRequirements = [
+  /^.*[a-z]/,
+  /^.*[A-Z]/,
+  /^.*\d/,
+  /^.*[!@#$%^&*(),.?":{}|<>\-_~/\\';=+[\]]/,
+];
 
 export function getPasswordStrengthScore(password: string): number {
-  // The schema checks length on the full input, but its lookaheads stop at a line break.
-  const firstLine = /^.*/.exec(password)?.[0] ?? "";
-  let score = 0;
-  if (password.length >= 8) score++;
-  if (/[a-z]/.test(firstLine)) score++;
-  if (/[A-Z]/.test(firstLine)) score++;
-  if (/\d/.test(firstLine)) score++;
-  if (passwordSymbol.test(firstLine)) score++;
+  let score = password.length >= minPasswordLength ? 1 : 0;
+  for (const pattern of characterRequirements) {
+    if (pattern.test(password)) score++;
+  }
   return score;
 }
 
-/**
- * Shared password validation schema
- *
- * Requirements:
- * - Minimum 8 characters
- * - At least one lowercase letter
- * - At least one uppercase letter
- * - At least one digit
- * - At least one special symbol
- */
-export const PasswordSchema = z
-  .string()
-  .min(8, "Password must be at least 8 characters long")
-  .regex(
-    new RegExp(
-      String.raw`^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*${passwordSymbol.source})`
-    ),
-    "Password must contain at least one lowercase letter, one uppercase letter, one digit, and one symbol"
-  );
+// Stop at the first missing character type so the form gets one error for the group.
+export const PasswordSchema = characterRequirements.reduce(
+  (schema, pattern) =>
+    schema.regex(pattern, {
+      abort: true,
+      error:
+        "Password must contain at least one lowercase letter, one uppercase letter, one digit, and one symbol",
+    }),
+  z
+    .string()
+    .min(
+      minPasswordLength,
+      `Password must be at least ${minPasswordLength} characters long`
+    )
+);
