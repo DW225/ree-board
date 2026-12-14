@@ -11,6 +11,7 @@ import { Role } from "@/lib/constants/role";
 import { getCurrentUser, verifySession } from "@/lib/dal";
 import { fetchBoards } from "@/lib/db/board";
 import { getUserByUserID } from "@/lib/db/user";
+import { resolveUserName } from "@/lib/utils/user-name";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -31,26 +32,11 @@ export default async function ProfilePage() {
     fetchBoards(userId, session.isGuest),
   ]);
 
-  const rawFullName = supabaseUser.user_metadata?.full_name;
-  const fullName =
-    (typeof rawFullName === "string" ? rawFullName.trim() : "") ||
-    internalUser?.name?.trim() ||
-    supabaseUser.email?.split("@")[0] ||
-    "User";
-  const rawDisplayName = supabaseUser.user_metadata?.display_name;
-  const displayName =
-    (typeof rawDisplayName === "string" ? rawDisplayName.trim() : "") ||
-    fullName;
+  const userName = resolveUserName(supabaseUser, internalUser?.name);
+  const fullName = userName.fullName || "User";
+  const displayName = userName.displayName || fullName;
   const email = supabaseUser.email ?? "";
-
-  const initials =
-    fullName
-      .split(" ")
-      .map((n: string) => n[0])
-      .filter(Boolean)
-      .slice(0, 2)
-      .join("")
-      .toUpperCase() || email.slice(0, 2).toUpperCase();
+  const initials = userName.initials || "U";
 
   const ownedBoardCount = boards.filter((b) => b.role === Role.owner).length;
   const memberBoardCount = boards.length - ownedBoardCount;
