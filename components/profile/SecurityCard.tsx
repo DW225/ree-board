@@ -3,24 +3,16 @@
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { createClient } from "@/lib/utils/supabase/client";
-import { PasswordSchema } from "@/lib/utils/validation/password";
+import {
+  getPasswordStrengthScore,
+  PasswordSchema,
+} from "@/lib/utils/validation/password";
 import { ChevronDown, Shield } from "lucide-react";
 import type { SubmitEvent } from "react";
 import { useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 
-function getStrength(password: string): { score: number; label: string } {
-  if (!password) return { score: 0, label: "" };
-  let score = 0;
-  if (password.length >= 8) score++;
-  if (/[a-z]/.test(password)) score++;
-  if (/[A-Z]/.test(password)) score++;
-  if (/\d/.test(password)) score++;
-  if (/[^a-zA-Z0-9]/.test(password)) score++;
-  const labels = ["", "Weak", "Fair", "Good", "Strong", "Very Strong"];
-  return { score, label: labels[score] ?? "Very Strong" };
-}
-
+const strengthLabels = ["", "Weak", "Fair", "Good", "Strong", "Very Strong"];
 const strengthColors = [
   "",
   "bg-red-400",
@@ -39,7 +31,7 @@ export function SecurityCard() {
   const [isPending, startTransition] = useTransition();
   const supabaseRef = useRef(createClient());
 
-  const strength = getStrength(newPassword);
+  const score = getPasswordStrengthScore(newPassword);
 
   function resetForm() {
     setNewPassword("");
@@ -112,12 +104,13 @@ export function SecurityCard() {
 
       {isExpanded && (
         <>
-          <form id="security-password-form" onSubmit={handleSubmit} className="space-y-4 p-6">
+          <form
+            id="security-password-form"
+            onSubmit={handleSubmit}
+            className="space-y-4 p-6"
+          >
             <div className="space-y-1.5">
-              <Label
-                htmlFor="newPassword"
-                className="text-sm text-slate-600"
-              >
+              <Label htmlFor="newPassword" className="text-sm text-slate-600">
                 New password
               </Label>
               <Input
@@ -158,17 +151,16 @@ export function SecurityCard() {
                 <div className="flex items-center gap-2">
                   <div className="h-1.5 flex-1 rounded-full bg-slate-100">
                     <div
-                      className={`h-full rounded-full transition-all ${strengthColors[strength.score]}`}
-                      style={{ width: `${(strength.score / 5) * 100}%` }}
+                      className={`h-full rounded-full transition-all ${strengthColors[score]}`}
+                      style={{ width: `${(score / 5) * 100}%` }}
                     />
                   </div>
                   <span className="w-20 text-right text-xs text-slate-500">
-                    {strength.label}
+                    {strengthLabels[score]}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400">
-                  Min. 8 characters with uppercase, lowercase, digit, and
-                  symbol
+                  Min. 8 characters with uppercase, lowercase, digit, and symbol
                 </p>
               </div>
             )}
